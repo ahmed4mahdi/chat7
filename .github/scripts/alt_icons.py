@@ -1,12 +1,40 @@
 """أيقونات بديلة لتطبيق بيناتنا (أندرويد).
 
-يولّد من logo.png أربع نسخ بألوان ثانية، ويسجّلها كـ activity-alias بالـ manifest.
-أي فشل بأي مرحلة = ما نغيّر شي، وتبقى الأيقونة الأساسية شغالة كالعادة.
+يولّد من logo.png أربع نسخ بألوان ثانية، ويسجّلها كـ activity-alias بالـmanifest.
+أي فشل بأي مرحلة = ما نغير شي، وتبقى الأيقونة الأساسية شغالة كالعادة.
 تشغيل محلي للتجربة: ANDROID_ROOT=/مسار python3 alt_icons.py
 """
 import os
 import re
 import sys
+
+
+def fix_links():
+    """بعد تغيير اسم حساب GitHub من gsiabskxkxjx إلى ahmed4mahdi: يصحّح الروابط داخل كود Dart وقت البناء
+    (الخصوصية والدعوات وفحص التحديث). يعمل قبل كل شيء ولا يوقف البناء إن فشل."""
+    try:
+        root = os.environ.get('ANDROID_ROOT', '.')
+        d = os.path.join(root, 'lib')
+        old, new = 'gsiabskxkxjx', 'ahmed4mahdi'
+        priv_old = "'https://gsiabskxkxjx.github.io/bainatna/'"
+        priv_new = "'https://ahmed4mahdi.github.io/bainatna/privacy_policy.html'"
+        n = 0
+        for f in sorted(os.listdir(d)):
+            if not f.endswith('.dart'):
+                continue
+            p = os.path.join(d, f)
+            t = open(p, encoding='utf-8').read()
+            u = t.replace(priv_old, priv_new).replace(old, new)
+            if u != t:
+                open(p, 'w', encoding='utf-8').write(u)
+                n += 1
+                print('links fixed in', f)
+        print('github links fixed in %d file(s)' % n)
+    except Exception as e:  # لا نوقف البناء
+        print('WARNING: link fix failed', e)
+
+
+fix_links()
 
 try:
     from PIL import Image, ImageDraw
@@ -90,7 +118,7 @@ def main():
     if 'IconDefault' in s:
         print('alt icons already added')
         return
-    # فلتر التشغيل الرئيسي لازم يكون واحد بالضبط، وهو اللي ننقله للـ alias
+    # فلتر التشغيل الرئيسي لازم يكون واحد بالضبط، وهو اللي ننقله للـalias
     pat = re.compile(
         r'\s*<intent-filter>\s*<action android:name="android\.intent\.action\.MAIN"\s*/>\s*'
         r'<category android:name="android\.intent\.category\.LAUNCHER"\s*/>\s*</intent-filter>')
