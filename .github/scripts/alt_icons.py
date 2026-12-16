@@ -1,8 +1,8 @@
-"""أيقونات بديلة لتطبيق بيناتنا (أندرويد).
+"""Alternate launcher icons for the Binatna Android app.
 
-يولّد من logo.png أربع نسخ بألوان ثانية، ويسجّلها كـ activity-alias بالـmanifest.
-أي فشل بأي مرحلة = ما نغير شي، وتبقى الأيقونة الأساسية شغالة كالعادة.
-تشغيل محلي للتجربة: ANDROID_ROOT=/مسار python3 alt_icons.py
+Generates four recolored variants from logo.png and registers them as activity-alias entries in the manifest.
+Any failure leaves the main icon untouched. Local test: ANDROID_ROOT=/path python3 alt_icons.py
+Also fixes GitHub links in lib/*.dart after the account rename (see fix_links).
 """
 import os
 import re
@@ -10,8 +10,8 @@ import sys
 
 
 def fix_links():
-    """بعد تغيير اسم حساب GitHub من gsiabskxkxjx إلى ahmed4mahdi: يصحّح الروابط داخل كود Dart وقت البناء
-    (الخصوصية والدعوات وفحص التحديث). يعمل قبل كل شيء ولا يوقف البناء إن فشل."""
+    """After the GitHub account rename (gsiabskxkxjx -> ahmed4mahdi): rewrite links in the Dart sources at build time
+    (privacy page, invitations, update check). Runs first and never stops the build."""
     try:
         root = os.environ.get('ANDROID_ROOT', '.')
         d = os.path.join(root, 'lib')
@@ -30,7 +30,7 @@ def fix_links():
                 n += 1
                 print('links fixed in', f)
         print('github links fixed in %d file(s)' % n)
-    except Exception as e:  # لا نوقف البناء
+    except Exception as e:  # never stop the build
         print('WARNING: link fix failed', e)
 
 
@@ -38,7 +38,7 @@ fix_links()
 
 try:
     from PIL import Image, ImageDraw
-except Exception as e:  # pillow مو موجود
+except Exception as e:  # pillow missing
     print('alt icons skipped: no PIL', e)
     sys.exit(0)
 
@@ -47,7 +47,7 @@ RES = os.path.join(ROOT, 'android/app/src/main/res')
 MANIFEST = os.path.join(ROOT, 'android/app/src/main/AndroidManifest.xml')
 LOGO = os.path.join(ROOT, 'logo.png')
 
-# الاسم -> (اسم الملف، إزاحة اللون أو None لليلي)
+# name -> (file key, hue shift or None for night)
 VARIANTS = [
     ('Rose', 'rose', 60),
     ('Mint', 'mint', 184),
@@ -118,7 +118,7 @@ def main():
     if 'IconDefault' in s:
         print('alt icons already added')
         return
-    # فلتر التشغيل الرئيسي لازم يكون واحد بالضبط، وهو اللي ننقله للـalias
+    # the main launcher filter must exist exactly once; it moves to the alias
     pat = re.compile(
         r'\s*<intent-filter>\s*<action android:name="android\.intent\.action\.MAIN"\s*/>\s*'
         r'<category android:name="android\.intent\.category\.LAUNCHER"\s*/>\s*</intent-filter>')
@@ -144,11 +144,11 @@ def main():
     launcher = ('<intent-filter><action android:name="android.intent.action.MAIN"/>'
                 '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>')
     aliases = (f'\n        <activity-alias android:name="com.bainatna.chat.IconDefault" android:targetActivity=".MainActivity"'
-               f' android:enabled="true" android:exported="true" android:icon="@mipmap/ic_launcher" android:label="بيناتنا">'
+               f' android:enabled="true" android:exported="true" android:icon="@mipmap/ic_launcher" android:label="\u0628\u064a\u0646\u0627\u062a\u0646\u0627">'
                f'{launcher}</activity-alias>')
     for name, key in done:
         aliases += (f'\n        <activity-alias android:name="com.bainatna.chat.Icon{name}" android:targetActivity=".MainActivity"'
-                    f' android:enabled="false" android:exported="true" android:icon="@mipmap/ic_alt_{key}" android:label="بيناتنا">'
+                    f' android:enabled="false" android:exported="true" android:icon="@mipmap/ic_alt_{key}" android:label="\u0628\u064a\u0646\u0627\u062a\u0646\u0627">'
                     f'{launcher}</activity-alias>')
     s = pat.sub('', s, count=1)
     if '</application>' not in s:
