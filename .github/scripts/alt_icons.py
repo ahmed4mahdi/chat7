@@ -36,6 +36,43 @@ def fix_links():
 
 fix_links()
 
+
+def preinstall_sdk():
+    """Pre-install the CMake SDK package with retries. GitHub runners sometimes download a truncated zip
+    ("Archive is not a ZIP archive"), which fails the Gradle build; a retry normally succeeds.
+    Never stops the build."""
+    try:
+        import shutil
+        import subprocess
+        import time
+        sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or '/usr/local/lib/android/sdk'
+        sdkm = os.path.join(sdk, 'cmdline-tools', 'latest', 'bin', 'sdkmanager')
+        if not os.path.exists(sdkm):
+            print('sdk preinstall skipped: no sdkmanager')
+            return
+        for pkg, path in (('cmake;3.22.1', os.path.join(sdk, 'cmake', '3.22.1')),):
+            if os.path.isdir(path):
+                print(pkg, 'already installed')
+                continue
+            for i in (1, 2, 3):
+                r = subprocess.run('yes | "%s" --install "%s"' % (sdkm, pkg), shell=True,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+                if r.returncode == 0 and os.path.isdir(path):
+                    print(pkg, 'installed (try %d)' % i)
+                    break
+                print(pkg, 'download failed (try %d), retrying...' % i)
+                print('\n'.join(r.stdout.strip().split('\n')[-3:]))
+                shutil.rmtree(path, ignore_errors=True)
+                shutil.rmtree(os.path.join(sdk, '.temp'), ignore_errors=True)
+                time.sleep(10)
+            else:
+                print('WARNING: could not preinstall', pkg, '- the build will try again')
+    except Exception as e:  # never stop the build
+        print('WARNING: sdk preinstall failed', e)
+
+
+preinstall_sdk()
+
 try:
     from PIL import Image, ImageDraw
 except Exception as e:  # pillow missing
