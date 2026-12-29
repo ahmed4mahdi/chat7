@@ -2,7 +2,7 @@ part of 'main.dart';
 
 // ---------- رابط الدعوة و QR، نسمعها سوا، الملصقات ----------
 
-const _joinBase = 'https://gsiabskxkxjx.github.io/bainatna/join.html?c=';
+const _joinBase = 'https://ahmed4mahdi.github.io/bainatna/join.html?c=';
 String _joinLink(String code) => '$_joinBase$code';
 
 /// رمز دعوة وصل من رابط (يستخدمه شاشة الربط)
