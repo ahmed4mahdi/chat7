@@ -3,6 +3,58 @@ part of 'main.dart';
 // ---------- الجولة الثانية: نص الفقاعة ----------
 // روابط وأرقام وبريد قابلة للضغط (223)، تنسيق خفيف (228)، اتجاه صحيح للنص المختلط (272)
 
+/// رابط التطبيق الرسمي على جوجل بلي
+const _playLink = 'https://play.google.com/store/apps/details?id=com.bainatna.chat';
+
+// ===== دعوة للعبة =====
+
+const _inviteHead = '🎮 دخلت لعبة «';
+const _inviteTail = '» وانتظرك. تعال العب وياي!';
+final _lastInvite = <String, DateTime>{};
+
+/// يلف عنصر اللعبة: لما تدخلها تنرسل رسالة للطرف الثاني
+_MenuItem _announced(String chatId, _MenuItem it) {
+  if (it.$2 == 'نتائجنا وشاراتنا') return it;
+  return (
+    it.$1,
+    it.$2,
+    it.$3,
+    () {
+      unawaited(_sendGameInvite(chatId, it.$2));
+      it.$4();
+    }
+  );
+}
+
+/// ما نكرر نفس الدعوة خلال دقيقتين
+Future<void> _sendGameInvite(String chatId, String name) async {
+  final key = '$chatId/$name';
+  final last = _lastInvite[key];
+  if (last != null && DateTime.now().difference(last).inMinutes < 2) return;
+  _lastInvite[key] = DateTime.now();
+  try {
+    await _sendText(chatId, '$_inviteHead$name$_inviteTail');
+  } catch (_) {
+    _lastInvite.remove(key);
+  }
+}
+
+String? _inviteGame(String text) {
+  if (!text.startsWith(_inviteHead) || !text.endsWith(_inviteTail)) return null;
+  return text.substring(_inviteHead.length, text.length - _inviteTail.length);
+}
+
+/// يفتح اللعبة بدون ما يرسل دعوة راجعة
+void _openGame(BuildContext context, String chatId, String name) {
+  for (final it in _gamesTabs(context, chatId, announce: false).first.$2) {
+    if (it.$2 == name) {
+      it.$4();
+      return;
+    }
+  }
+  _toast(context, 'حدّث التطبيق حتى تفتح هاي اللعبة.');
+}
+
 /// اتجاه النص حسب أول حرف: لاتيني = يسار لليمين
 TextDirection _dirOf(String s) {
   for (final r in s.runes) {
@@ -56,6 +108,27 @@ class _RichMsgTextState extends State<_RichMsgText> {
       r.dispose();
     }
     _recs.clear();
+
+    // رسالة دعوة للعبة: نص + زر يوديك للعبة
+    final game = _inviteGame(widget.text);
+    final chatId = context.findAncestorStateOfType<_ChatState>()?.widget.chat.id;
+    final mine = context.findAncestorWidgetOfExactType<_Bubble>()?.m.mine ?? true;
+    if (game != null && chatId != null && !mine) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.text, style: widget.style, textDirection: TextDirection.rtl),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: () => _openGame(context, chatId, game),
+            icon: const Icon(Icons.sports_esports_rounded),
+            label: const Text('ادخل للعبة'),
+          ),
+        ],
+      );
+    }
+
     final spans = <InlineSpan>[];
     var last = 0;
     final t = widget.text;

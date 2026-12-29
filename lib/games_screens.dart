@@ -200,11 +200,11 @@ class _TicState extends State<TicTacToeScreen> {
 typedef _MenuItem = (IconData icon, String title, String sub, void Function() run);
 
 /// تبويبات الميزات (ألعاب، سوا، ذكرياتنا، خطط، سوالف): نفس القائمة تُعرض بقائمة 🎮 وبصفحة «المزيد»
-List<(String, List<_MenuItem>)> _gamesTabs(BuildContext context, String chatId) {
+List<(String, List<_MenuItem>)> _gamesTabs(BuildContext context, String chatId, {bool announce = true}) {
   void push(Widget Function() page) =>
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => page()));
 
-  return <(String, List<_MenuItem>)>[
+  final tabs = <(String, List<_MenuItem>)>[
     ('🎮 العبوا', [
       (Icons.people_alt_rounded, 'مين فينا؟', 'أنا ولا هو؟ وشوفوا كم اتفقتوا', () => push(() => WhoOfUsScreen(chatId: chatId))),
       (Icons.quiz_rounded, 'كم تعرفني؟', 'أسئلة جديدة كل أسبوع', () => push(() => QuizScreen(chatId: chatId))),
@@ -258,6 +258,12 @@ List<(String, List<_MenuItem>)> _gamesTabs(BuildContext context, String chatId) 
       ..._r2AiItems(context, chatId),
     ]),
   ];
+
+  // ألعاب التبويب الأول ترسل دعوة للطرف الثاني عند الدخول
+  if (announce) {
+    tabs[0] = (tabs[0].$1, [for (final it in tabs[0].$2) _announced(chatId, it)]);
+  }
+  return tabs;
 }
 
 void showGamesMenu(BuildContext context, String chatId) {

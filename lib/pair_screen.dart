@@ -215,7 +215,7 @@ class _PairState extends State<PairScreen> {
                                 ? null
                                 : () => SharePlus.instance.share(ShareParams(
                                       text:
-                                          'انضم لي في بيناتنا! رمز الدعوة: ${_code!}\nافتح الرابط وينربط حسابك لحاله: ${_joinLink(_code!)}\nالرمز صالح لمدة 15 دقيقة.',
+                                          'انضم لي في بيناتنا! 💜\nنزّل التطبيق من جوجل بلي: $_playLink\nوبعدها اكتب رمز الدعوة: ${_code!}\nالرمز صالح لمدة 15 دقيقة.',
                                     )),
                           ),
                         ]),
