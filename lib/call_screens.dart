@@ -225,7 +225,23 @@ class _CallState extends State<CallScreen> {
   bool _closing = false;
   bool _lastVideo = false;
   bool _locked = false; // قفل الشاشة بالمكالمة حتى ما تضغط شي بالغلط
+  bool _minimized = false; // المكالمة صارت نافذة عائمة
   CallSession get s => widget.session;
+
+  /// نرجع للمحادثة والمكالمة تبقى شغالة بنافذة صغيرة تنسحب بالإيد
+  void _minimize() {
+    if (_minimized || _closing || _locked || s.phase.value == CallPhase.ended) return;
+    final overlay = _navKey.currentState?.overlay;
+    if (overlay == null) return;
+    _minimized = true;
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => _MiniCall(session: s, partner: widget.partner, close: () => entry.remove()),
+    );
+    final nav = Navigator.of(context);
+    nav.pop();
+    overlay.insert(entry);
+  }
 
   Future<void> _pickOutput() async {
     try {
@@ -274,14 +290,16 @@ class _CallState extends State<CallScreen> {
   @override
   void dispose() {
     _tick?.cancel();
-    unawaited(_R2Native.callEnd());
-    unawaited(_R2Tone.ringback(false));
+    if (!_minimized) {
+      unawaited(_R2Native.callEnd());
+      unawaited(_R2Tone.ringback(false));
+    }
     s.phase.removeListener(_onPhase);
     super.dispose();
   }
 
   void _onPhase() {
-    if (!mounted) return;
+    if (!mounted || _minimized) return;
     setState(() {});
     final ph = s.phase.value;
     unawaited(_R2Tone.ringback(ph == CallPhase.calling && s.outgoing));
@@ -350,6 +368,9 @@ class _CallState extends State<CallScreen> {
     final l = s.local;
     return PopScope(
       canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _minimize();
+      },
       child: Scaffold(
         body: Backdrop(
           child: Stack(fit: StackFit.expand, children: [
@@ -453,6 +474,17 @@ class _CallState extends State<CallScreen> {
                           RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
                 ),
               ),
+            // زر الرجوع للمحادثة
+            if (!ended)
+              PositionedDirectional(
+                top: MediaQuery.paddingOf(context).top + 8,
+                start: 8,
+                child: IconButton.filledTonal(
+                  tooltip: 'ارجع للمحادثة',
+                  onPressed: _minimize,
+                  icon: const Icon(Icons.chat_rounded),
+                ),
+              ),
             if (_locked && !ended)
               Positioned.fill(
                 child: GestureDetector(
@@ -472,4 +504,174 @@ class _CallState extends State<CallScreen> {
       ),
     );
   }
+}
+
+// ---------- نافذة المكالمة العائمة داخل التطبيق ----------
+
+class _MiniCall extends StatefulWidget {
+  const _MiniCall({required this.session, required this.partner, required this.close});
+  final CallSession session;
+  final String partner;
+  final VoidCallback close;
+
+  @override
+  State<_MiniCall> createState() => _MiniCallState();
+}
+
+class _MiniCallState extends State<_MiniCall> {
+  Timer? _tick;
+  Offset? _pos;
+  bool _dragging = false;
+  bool _done = false;
+  late bool _lastVideo = s.video;
+  CallSession get s => widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    s.phase.addListener(_onPhase);
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (s.video != _lastVideo) {
+        _lastVideo = s.video;
+        unawaited(_R2Native.callMode(video: s.video));
+      }
+      if (mounted) setState(() {});
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onPhase());
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    s.phase.removeListener(_onPhase);
+    super.dispose();
+  }
+
+  void _onPhase() {
+    if (!mounted || _done) return;
+    final ph = s.phase.value;
+    unawaited(_R2Tone.ringback(ph == CallPhase.calling && s.outgoing));
+    if (ph != CallPhase.ended) {
+      setState(() {});
+      return;
+    }
+    _done = true;
+    unawaited(_R2Tone.ended());
+    unawaited(_R2Native.callEnd());
+    final msg = s.endReason;
+    if (msg != null) _toast(context, msg);
+    widget.close();
+  }
+
+  /// نرجع لشاشة المكالمة الكاملة
+  void _expand() {
+    final nav = _navKey.currentState;
+    if (_done || nav == null) return;
+    _done = true;
+    widget.close();
+    nav.push(MaterialPageRoute(builder: (_) => CallScreen(session: s, partner: widget.partner)));
+  }
+
+  String _time() {
+    final c = s.connectedAt;
+    if (c == null) return 'يتصل...';
+    final d = DateTime.now().difference(c);
+    return '${_two(d.inMinutes)}:${_two(d.inSeconds % 60)}';
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: _inPip,
+        builder: (context, pip, _) {
+          final r = s.remote;
+          final l = s.local;
+          // التطبيق نفسه صار نافذة صغيرة بالجوال: نعرض الفيديو بس
+          if (pip && s.video && r != null) {
+            return Positioned.fill(
+              child: ColoredBox(
+                color: Colors.black,
+                child: RTCVideoView(r, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+              ),
+            );
+          }
+          final mq = MediaQuery.of(context);
+          final video = s.video;
+          final w = video ? 120.0 : 190.0;
+          final h = video ? 170.0 : 56.0;
+          const m = 12.0;
+          final minY = mq.padding.top + m;
+          final maxY = math.max(minY, mq.size.height - math.max(mq.viewInsets.bottom, mq.padding.bottom) - h - m);
+          final maxX = math.max(m, mq.size.width - w - m);
+          final start = _pos ?? Offset(m, minY + 80);
+          final p = Offset(start.dx.clamp(m, maxX), start.dy.clamp(minY, maxY));
+
+          // صورته بالنافذة، وكاميرتي صغيرة بالزاوية
+          final main = (r != null && s.remoteVideoReady) ? r : l;
+          final body = video
+              ? Stack(fit: StackFit.expand, children: [
+                  if (main != null)
+                    RTCVideoView(main,
+                        mirror: identical(main, l),
+                        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+                  if (s.sendingVideo && l != null && !identical(main, l))
+                    Positioned(
+                      right: 6,
+                      bottom: 6,
+                      width: 36,
+                      height: 50,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: RTCVideoView(l,
+                            mirror: true,
+                            objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+                      ),
+                    ),
+                ])
+              : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  const Icon(Icons.call_rounded, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Text(_time(),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'إنهاء',
+                    onPressed: () => unawaited(s.hangup()),
+                    icon: const Icon(Icons.call_end_rounded, color: Color(0xFFFF6B60)),
+                  ),
+                ]);
+
+          return AnimatedPositioned(
+            duration: _dragging ? Duration.zero : const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+            left: p.dx,
+            top: p.dy,
+            width: w,
+            height: h,
+            child: GestureDetector(
+              onTap: _expand,
+              onPanStart: (_) => setState(() {
+                _dragging = true;
+                _pos = p;
+              }),
+              onPanUpdate: (d) => setState(() {
+                final n = (_pos ?? p) + d.delta;
+                _pos = Offset(n.dx.clamp(m, maxX), n.dy.clamp(minY, maxY));
+              }),
+              // لما تفلتها تلزق بأقرب حافة
+              onPanEnd: (_) => setState(() {
+                _dragging = false;
+                final cur = _pos ?? p;
+                _pos = Offset(cur.dx + w / 2 < mq.size.width / 2 ? m : maxX, cur.dy);
+              }),
+              child: Material(
+                elevation: 10,
+                color: video ? Colors.black : const Color(0xF01B7F4B),
+                borderRadius: BorderRadius.circular(video ? 18 : 28),
+                clipBehavior: Clip.antiAlias,
+                child: body,
+              ),
+            ),
+          );
+        },
+      );
 }
