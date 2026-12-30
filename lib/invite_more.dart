@@ -20,35 +20,89 @@ void _listenInvites() {
   links.uriLinkStream.listen(take, onError: (_) {});
 }
 
-Future<void> _showInviteQr(BuildContext context, String code) => showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('امسح الرمز', textAlign: TextAlign.center),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
+/// بطاقة الدعوة: تنعرض وتنشارك كصورة مع الرابط
+Future<void> _showInviteQr(BuildContext context, String code) {
+  final card = GlobalKey();
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      contentPadding: const EdgeInsets.all(_Sp.md),
+      content: SingleChildScrollView(
+        child: RepaintBoundary(key: card, child: _InviteCard(code: code)),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+        FilledButton.icon(
+          onPressed: () => unawaited(_shareInviteCard(ctx, card, code)),
+          icon: const Icon(Icons.share_rounded),
+          label: const Text('شارك البطاقة'),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<void> _shareInviteCard(BuildContext context, GlobalKey card, String code) async {
+  try {
+    final box = card.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final img = await box.toImage(pixelRatio: 4);
+    final data = await img.toByteData(format: ImageByteFormat.png);
+    img.dispose();
+    final dir = await getTemporaryDirectory();
+    final f = File('${dir.path}/bainatna_invite.png');
+    await f.writeAsBytes(data!.buffer.asUint8List());
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(f.path, mimeType: 'image/png')],
+      text: 'انضم لي في بيناتنا! 💜\n${_joinLink(code)}\nالرمز صالح لمدة 15 دقيقة.',
+    ));
+  } catch (_) {
+    if (context.mounted) _toast(context, 'تعذرت مشاركة البطاقة.');
+  }
+}
+
+class _InviteCard extends StatelessWidget {
+  const _InviteCard({required this.code});
+  final String code;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 260,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(28),
+          gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF1A1F4B), Color(0xFF3B1D5E), Color(0xFF0A4F7A)]),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('بيناتنا 💜',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Colors.white)),
+          const SizedBox(height: 4),
+          const Text('محادثة خاصة لشخصين بس',
+              style: TextStyle(fontSize: _Fs.meta, color: Color(0xCCFFFFFF))),
+          const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(_Sp.md),
-            decoration: BoxDecoration(
-                color: Colors.white, borderRadius: BorderRadius.circular(20)),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
             child: SizedBox(
-              width: 220,
-              height: 220,
-              child: QrImageView(data: _joinLink(code), size: 220, backgroundColor: Colors.white),
+              width: 180,
+              height: 180,
+              child: QrImageView(data: _joinLink(code), size: 180, backgroundColor: Colors.white),
             ),
           ),
-          const SizedBox(height: _Sp.md),
+          const SizedBox(height: 12),
           Text(code,
               textDirection: TextDirection.ltr,
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: 6)),
+              style: const TextStyle(
+                  fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: 6, color: Colors.white)),
           const SizedBox(height: 6),
-          const Text('خلّه يمسحه بكاميرا جواله، ويفتح بيناتنا وينربطون لحالهم.',
+          const Text('امسح الرمز بالكاميرا حتى تنضم لي\nصالح لمدة 15 دقيقة',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: _Fs.meta, color: Color(0xCCFFFFFF))),
         ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
-        ],
-      ),
-    );
+      );
+}
 
 // ===== نسمعها سوا =====
 
