@@ -1,7 +1,7 @@
 name: secure_chat
 description: Two-person end-to-end encrypted chat app
 publish_to: 'none'
-version: 0.14.3+17
+version: 0.15.0+18
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  seed_vault:
+    path: plugins/seed_vault
   supabase_flutter: ^2.5.0
   flutter_webrtc: ^1.2.0
   image_picker: ^1.1.2

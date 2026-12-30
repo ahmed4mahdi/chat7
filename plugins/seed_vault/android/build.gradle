@@ -1,0 +1,22 @@
+group 'com.bainatna.seedvault'
+version '1.0.0'
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'com.bainatna.seedvault'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 23
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.gms:play-services-auth-blockstore:16.4.0'
+}

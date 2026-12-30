@@ -150,6 +150,7 @@ part 'r2_albums.dart';
 part 'r2_native.dart';
 part 'r2_ui.dart';
 part 'e2e.dart';
+part 'seed_vault.dart';
 part 'more_hub.dart';
 part 'remote_control.dart';
 
@@ -162,16 +163,18 @@ Future<void> main() async {
   if (PlatformDispatcher.instance.accessibilityFeatures.disableAnimations) _Prefs.lowFx.value = true;
   if (_configured) {
     await Supabase.initialize(
-        url: supabaseUrl, anonKey: supabaseAnonKey, httpClient: _E2EClient(http.Client()));
+        url: supabaseUrl, anonKey: supabaseAnonKey, httpClient: _VaultClient(_E2EClient(http.Client())));
   }
   if (_configured) {
     _startAppLook();
     _db.auth.onAuthStateChange.listen((_) {
       _startAppLook();
-      _E2E.onAuthChange();
+      unawaited(_SeedVault.restore().then((_) => _E2E.onAuthChange()));
       unawaited(_R2.onAuth());
     });
-    _E2E.onAuthChange(); // جلسة محفوظة من قبل: نجهّز مفاتيح التشفير
+    // جلسة محفوظة من قبل: نجهّز مفاتيح التشفير
+    unawaited(_SeedVault.restore().then((_) => _E2E.onAuthChange()));
+    Timer.periodic(const Duration(seconds: 20), (_) => unawaited(_SeedVault.backup()));
   }
   runApp(const App());
   unawaited(_R2Native.applySaved());
