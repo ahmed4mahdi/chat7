@@ -163,6 +163,13 @@ class _PairState extends State<PairScreen> {
                           'أهلاً @${widget.me}. شارك رمز الدعوة مع الشخص الآخر، أو أدخل رمزه.',
                           textAlign: TextAlign.center,
                           style: const TextStyle(color: Color(0xCCFFFFFF))),
+                      const SizedBox(height: _Sp.md),
+                      FilledButton.tonalIcon(
+                        onPressed: () => Navigator.of(context)
+                            .push(MaterialPageRoute(builder: (_) => const RoomsScreen())),
+                        icon: const Icon(Icons.forum_rounded),
+                        label: const Text('الغرف العامة'),
+                      ),
                       const SizedBox(height: 20),
                       Glass(
                         radius: 20,

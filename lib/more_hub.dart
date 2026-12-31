@@ -281,8 +281,9 @@ String _roomError(Object e) {
   final m = e is PostgrestException ? '${e.code} ${e.message}' : '';
   if (m.contains('adults_only')) return 'الغرف للبالغين فقط. تأكد من تاريخ ميلادك بالملف الشخصي.';
   if (m.contains('room_limit')) return 'تگدر تنشئ غرفتين باليوم بس.';
-  if (m.contains('23505')) return 'أكو غرفة بهذا الاسم.';
+  if (m.contains('23505')) return 'اسم الغرفة أو المعرّف مأخوذ.';
   if (m.contains('bad_name')) return 'اسم الغرفة من 3 إلى 40 حرف.';
+  if (m.contains('bad_handle')) return 'المعرّف: 3 إلى 24، حروف إنكليزية وأرقام و _ فقط.';
   if (m.contains('too_fast')) return 'على كيفك، انتظر شوية.';
   if (m.contains('not_allowed')) return 'ما مسموح لك.';
   return 'تعذر الاتصال، حاول مرة ثانية.';
@@ -302,6 +303,9 @@ Future<bool> _confirm(BuildContext context, String title, String body, String ye
     ) ??
     false;
 
+const _roomCategories = ['عام', 'تعارف', 'ألعاب', 'دراسة', 'موسيقى', 'رياضة', 'تقنية'];
+
+/// الصفحة الرئيسية للتواصل: استكشف (بحث موحد وبطاقات)، غرفك، الإعدادات
 class RoomsScreen extends StatefulWidget {
   const RoomsScreen({super.key});
 
@@ -310,12 +314,26 @@ class RoomsScreen extends StatefulWidget {
 }
 
 class _RoomsState extends State<RoomsScreen> {
+  final _q = TextEditingController();
+  Timer? _debounce;
   List<Map<String, dynamic>>? _rooms;
+  List<Map<String, dynamic>> _people = const [];
+  String? _category;
+  String? _error;
+  bool _discoverable = false;
+  int _seq = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_start()));
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _q.dispose();
+    super.dispose();
   }
 
   Future<void> _start() async {
@@ -335,78 +353,233 @@ class _RoomsState extends State<RoomsScreen> {
       }
       await store.write(key: 'rooms_rules', value: '1');
     }
+    try {
+      final me = await _db
+          .from('profiles')
+          .select('discoverable')
+          .eq('id', _db.auth.currentUser?.id ?? '')
+          .maybeSingle();
+      if (mounted) setState(() => _discoverable = me?['discoverable'] == true);
+    } catch (_) {}
     await _load();
   }
 
   Future<void> _load() async {
+    final seq = ++_seq;
+    final q = _q.text.trim();
     try {
-      final r = await _db.from('rooms').select('id,name,owner').order('id', ascending: false).limit(100);
-      if (mounted) setState(() => _rooms = List<Map<String, dynamic>>.from(r));
+      final rooms = List<Map<String, dynamic>>.from(await _db.rpc('rooms_list', params: {'p_q': q}) as List);
+      final people = q.length < 3
+          ? <Map<String, dynamic>>[]
+          : List<Map<String, dynamic>>.from(await _db.rpc('search_users', params: {'p_q': q}) as List);
+      if (!mounted || seq != _seq) return;
+      setState(() {
+        _rooms = rooms;
+        _people = people;
+        _error = null;
+      });
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _rooms ??= []);
-      _toast(context, _roomError(e));
+      if (!mounted || seq != _seq) return;
+      setState(() {
+        _rooms ??= [];
+        _error = _roomError(e);
+      });
     }
   }
 
-  Future<void> _create() async {
-    final c = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('غرفة جديدة'),
-        content: TextField(
-            controller: c, maxLength: 40, autofocus: true, decoration: const InputDecoration(labelText: 'اسم الغرفة')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('إنشاء')),
-        ],
-      ),
-    );
-    if (name == null) return;
+  void _search(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () => unawaited(_load()));
+  }
+
+  Future<void> _enter(Map<String, dynamic> r) async {
     try {
-      await _db.rpc('room_create', params: {'p_name': name});
+      await _db.rpc('room_join', params: {'p_room': r['id']});
+    } catch (e) {
+      if (mounted) _toast(context, _roomError(e));
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => RoomScreen(id: r['id'] as int, name: '${r['name']}', owner: '${r['owner']}')));
+    if (mounted) await _load();
+  }
+
+  Future<void> _leave(Map<String, dynamic> r) async {
+    if (!await _confirm(context, 'مغادرة «${r['name']}»؟', 'تگدر ترجع لها من استكشف.', 'مغادرة')) return;
+    try {
+      await _db.rpc('room_leave', params: {'p_room': r['id']});
       await _load();
     } catch (e) {
       if (mounted) _toast(context, _roomError(e));
     }
   }
 
+  Future<void> _create() async {
+    final name = TextEditingController();
+    final handle = TextEditingController();
+    final about = TextEditingController();
+    var category = _roomCategories.first;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('غرفة جديدة'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: name, maxLength: 40, decoration: const InputDecoration(labelText: 'اسم الغرفة')),
+              TextField(
+                  controller: handle,
+                  maxLength: 24,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'معرّف الغرفة', prefixText: '@')),
+              TextField(controller: about, maxLength: 200, maxLines: 2, decoration: const InputDecoration(labelText: 'وصف مختصر')),
+              Wrap(spacing: 6, children: [
+                for (final c in _roomCategories)
+                  ChoiceChip(label: Text(c), selected: c == category, onSelected: (_) => set(() => category = c)),
+              ]),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('إنشاء')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _db.rpc('room_create_v2', params: {
+        'p_name': name.text,
+        'p_handle': handle.text,
+        'p_description': about.text,
+        'p_category': category,
+      });
+      await _load();
+    } catch (e) {
+      if (mounted) _toast(context, _roomError(e));
+    }
+  }
+
+  Widget _card(Map<String, dynamic> r, {bool mine = false}) => Padding(
+        padding: const EdgeInsets.only(bottom: _Sp.md),
+        child: Glass(
+          radius: 24,
+          padding: const EdgeInsets.all(_Sp.md),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            CircleAvatar(
+              radius: 26,
+              backgroundColor: _blue,
+              child: Text('${r['name']}'.characters.first,
+                  style: const TextStyle(fontSize: 22, color: Colors.white, fontWeight: FontWeight.w800)),
+            ),
+            const SizedBox(width: _Sp.md),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${r['name']}', style: const TextStyle(fontSize: _Fs.title, fontWeight: FontWeight.w700)),
+                if (r['handle'] != null)
+                  Text('@${r['handle']}',
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(fontSize: _Fs.small, color: Color(0xFF9CD0FF))),
+                if ('${r['description'] ?? ''}'.isNotEmpty)
+                  Text('${r['description']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                Text('${r['category']} • ${r['members']} عضو',
+                    style: const TextStyle(fontSize: _Fs.small, color: Color(0x99FFFFFF))),
+              ]),
+            ),
+            Column(children: [
+              FilledButton(onPressed: () => _enter(r), child: const Text('دخول')),
+              if (mine) TextButton(onPressed: () => _leave(r), child: const Text('مغادرة')),
+            ]),
+          ]),
+        ),
+      );
+
+  Widget _list(List<Widget> kids) => RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.all(_Sp.lg),
+          children: kids,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final rooms = _rooms;
+    final shown = (rooms ?? const <Map<String, dynamic>>[])
+        .where((r) => _category == null || r['category'] == _category)
+        .toList();
+    final mine = (rooms ?? const <Map<String, dynamic>>[]).where((r) => r['joined'] == true).toList();
+    final searching = _q.text.trim().isNotEmpty;
     return _R2Page(
       title: 'الغرف العامة',
       child: rooms == null
           ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(_Sp.lg),
-                children: [
-                  FilledButton.icon(
-                      onPressed: _create, icon: const Icon(Icons.add_rounded), label: const Text('أنشئ غرفة')),
-                  const SizedBox(height: _Sp.md),
-                  if (rooms.isEmpty)
-                    const Center(child: Text('ماكو غرف بعد. اسحب للأسفل للتحديث.')),
-                  for (final r in rooms)
-                    Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.forum_rounded),
-                        title: Text('${r['name']}'),
-                        onTap: () async {
-                          await Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => RoomScreen(
-                                  id: r['id'] as int,
-                                  name: '${r['name']}',
-                                  owner: '${r['owner']}')));
-                          if (mounted) await _load();
+          : DefaultTabController(
+              length: 3,
+              child: Column(children: [
+                const TabBar(tabs: [Tab(text: 'استكشف'), Tab(text: 'غرفك'), Tab(text: 'الإعدادات')]),
+                if (_error != null) Padding(padding: const EdgeInsets.all(_Sp.sm), child: Text(_error!)),
+                Expanded(
+                  child: TabBarView(children: [
+                    _list([
+                      TextField(
+                        controller: _q,
+                        onChanged: _search,
+                        decoration: const InputDecoration(
+                            hintText: 'ابحث عن غرفة أو شخص (@)', prefixIcon: Icon(Icons.search_rounded)),
+                      ),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(children: [
+                          for (final c in <String?>[null, ..._roomCategories])
+                            Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: ChoiceChip(
+                                  label: Text(c ?? 'الكل'),
+                                  selected: _category == c,
+                                  onSelected: (_) => setState(() => _category = c)),
+                            ),
+                        ]),
+                      ),
+                      FilledButton.icon(onPressed: _create, icon: const Icon(Icons.add_rounded), label: const Text('أنشئ غرفة')),
+                      const SizedBox(height: _Sp.md),
+                      if (_people.isNotEmpty) const Text('أشخاص'),
+                      for (final p in _people)
+                        ListTile(
+                          leading: const CircleAvatar(child: Icon(Icons.person_rounded)),
+                          title: Text('${p['display_name'] ?? p['username']}'),
+                          subtitle: Text(
+                              '@${p['username']}${p['status_text'] == null ? '' : ' • ${p['status_text']}'}'),
+                        ),
+                      if (searching && _people.isNotEmpty) const Text('غرف'),
+                      if (shown.isEmpty) const Center(child: Text('ماكو غرف مطابقة.')),
+                      for (final r in shown) _card(r),
+                    ]),
+                    _list([
+                      if (mine.isEmpty) const Center(child: Text('ما انضميت لأي غرفة بعد.')),
+                      for (final r in mine) _card(r, mine: true),
+                    ]),
+                    _list([
+                      SwitchListTile(
+                        title: const Text('خلّ حسابي يظهر بالبحث'),
+                        subtitle: const Text('البالغون يگدرون يلگون اسمك وحالتك'),
+                        value: _discoverable,
+                        onChanged: (v) async {
+                          try {
+                            await _db.rpc('set_discoverable', params: {'p_on': v});
+                            if (mounted) setState(() => _discoverable = v);
+                          } catch (e) {
+                            if (context.mounted) _toast(context, _roomError(e));
+                          }
                         },
                       ),
-                    ),
-                ],
-              ),
+                    ]),
+                  ]),
+                ),
+              ]),
             ),
     );
   }
