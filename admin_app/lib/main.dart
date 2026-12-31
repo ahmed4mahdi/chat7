@@ -14,6 +14,7 @@ part 'users.dart';
 part 'reports.dart';
 part 'errors.dart';
 part 'control.dart';
+part 'rooms.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
