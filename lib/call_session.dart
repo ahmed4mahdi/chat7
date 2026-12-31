@@ -24,6 +24,8 @@ class CallSession {
       outgoing ? CallPhase.calling : CallPhase.ringing);
   final muted = ValueNotifier<bool>(false);
   final camOff = ValueNotifier<bool>(false);
+  /// الطرف الثاني مغلق كاميرته
+  final remoteCamOff = ValueNotifier<bool>(false);
   late final speaker = ValueNotifier<bool>(video);
   String? endReason;
   DateTime? connectedAt;
@@ -37,6 +39,8 @@ class CallSession {
   /// جودة الاتصال (ممتاز/متوسط/ضعيف)
   final quality = ValueNotifier<String?>(null);
   Timer? _stats;
+  double _lastPackets = 0;
+  int _alive = 0; // كم قراءة متتالية وصلت بيها بيانات أثناء إعادة الاتصال
 
   /// أنا أرسل فيديو؟
   bool get sendingVideo => _stream?.getVideoTracks().isNotEmpty ?? false;
@@ -183,6 +187,7 @@ class CallSession {
         _timer?.cancel();
         _restartTimer?.cancel();
         _restarting = false;
+        _restarts = 0;
         reconnecting.value = false;
         connectedAt ??= DateTime.now();
         phase.value = CallPhase.connected;
@@ -200,6 +205,7 @@ class CallSession {
         // ممكن يرجع لحاله خلال ثواني، وإذا ما رجع نعيد الاتصال
         if (connectedAt != null) {
           reconnecting.value = true;
+          _alive = 0;
           _restartTimer?.cancel();
           _restartTimer = Timer(const Duration(seconds: 3), () => unawaited(_iceRestart()));
         }
@@ -207,6 +213,7 @@ class CallSession {
       case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
         if (connectedAt != null && _restarts < 3) {
           reconnecting.value = true;
+          _alive = 0;
           unawaited(_iceRestart());
         } else {
           unawaited(end('انقطع الاتصال.', send: 'hangup'));
@@ -338,6 +345,12 @@ class CallSession {
           await _flush();
           break;
         case 'candidate':
+          // الطرف الثاني أغلق أو شغّل كاميرته
+          final cam = d['cam'];
+          if (cam != null) {
+            remoteCamOff.value = cam == 'off';
+            return;
+          }
           // الطرف الثاني شغّل كاميرته (تحويل لفيديو): نرد بجواب جديد
           final renego = d['renego'];
           if (renego != null) {
@@ -368,6 +381,7 @@ class CallSession {
             if (pc == null) return;
             if (restart == 'offer' && !outgoing) {
               reconnecting.value = true;
+              _alive = 0;
               await pc.setRemoteDescription(
                   RTCSessionDescription(d['sdp'] as String?, d['type'] as String?));
               final answer = await pc.createAnswer();
@@ -421,6 +435,8 @@ class CallSession {
     for (final t in _stream?.getVideoTracks() ?? <MediaStreamTrack>[]) {
       t.enabled = !camOff.value;
     }
+    final state = camOff.value ? 'off' : 'on';
+    _queue(() => hub.send('candidate', callId, {'cam': state}));
   }
 
   Future<void> flipCamera() async {
@@ -457,6 +473,15 @@ class CallSession {
           if (l is num) lost += l.toDouble();
           if (g is num) got += g.toDouble();
         }
+      }
+      // إذا البيانات رجعت توصل مرتين متتاليتين نشيل رسالة الانقطاع حتى لو المكتبة ما بلّغت
+      _alive = got > _lastPackets ? _alive + 1 : 0;
+      _lastPackets = got;
+      if (reconnecting.value && _alive >= 2) {
+        reconnecting.value = false;
+        _restartTimer?.cancel();
+        _restarting = false;
+        _restarts = 0;
       }
       if (rtt == null) return;
       final loss = got + lost > 0 ? lost / (got + lost) : 0.0;

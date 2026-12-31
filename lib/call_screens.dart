@@ -226,6 +226,7 @@ class _CallState extends State<CallScreen> {
   bool _lastVideo = false;
   bool _locked = false; // قفل الشاشة بالمكالمة حتى ما تضغط شي بالغلط
   bool _minimized = false; // المكالمة صارت نافذة عائمة
+  bool _swapped = false; // صورتي بالشاشة الكبيرة
   CallSession get s => widget.session;
 
   /// نرجع للمحادثة والمكالمة تبقى شغالة بنافذة صغيرة تنسحب بالإيد
@@ -275,6 +276,8 @@ class _CallState extends State<CallScreen> {
   void initState() {
     super.initState();
     s.phase.addListener(_onPhase);
+    s.camOff.addListener(_refresh);
+    s.remoteCamOff.addListener(_refresh);
     unawaited(_R2Native.callMode(video: s.video));
     _lastVideo = s.video;
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -295,7 +298,13 @@ class _CallState extends State<CallScreen> {
       unawaited(_R2Tone.ringback(false));
     }
     s.phase.removeListener(_onPhase);
+    s.camOff.removeListener(_refresh);
+    s.remoteCamOff.removeListener(_refresh);
     super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
   }
 
   void _onPhase() {
@@ -330,6 +339,8 @@ class _CallState extends State<CallScreen> {
       case CallPhase.connected:
         final d = DateTime.now().difference(s.connectedAt ?? DateTime.now());
         final t = '${_two(d.inMinutes)}:${_two(d.inSeconds % 60)}';
+        if (s.reconnecting.value) return '$t\nانقطع الإنترنت، نرجّع المكالمة...';
+        if (s.video && s.remoteCamOff.value) return '$t\nكاميرته مغلقة';
         if (s.video && !s.remoteVideoReady) {
           return d.inSeconds < 4
               ? t
@@ -337,7 +348,6 @@ class _CallState extends State<CallScreen> {
                   ? '$t\nبانتظار ظهور صورة الطرف الثاني...'
                   : '$t\nالطرف الثاني ما يرسل فيديو (تأكد من إذن الكاميرا عنده)');
         }
-        if (s.reconnecting.value) return '$t\nانقطع الإنترنت، نرجّع المكالمة...';
         final q = s.quality.value;
         return q == null ? t : '$t   $q';
       case CallPhase.ended:
@@ -351,7 +361,7 @@ class _CallState extends State<CallScreen> {
         builder: (_, pip, __) {
           final r = s.remote;
           // بالنافذة العائمة: صورة الطرف الثاني بس
-          if (pip && s.video && r != null) {
+          if (pip && s.video && r != null && !s.remoteCamOff.value) {
             return ColoredBox(
               color: Colors.black,
               child: RTCVideoView(r,
@@ -362,10 +372,20 @@ class _CallState extends State<CallScreen> {
         },
       );
 
+  Widget _video(RTCVideoRenderer v, {required bool mine}) => RTCVideoView(v,
+      key: ValueKey(mine),
+      mirror: mine,
+      objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover);
+
   Widget _full(BuildContext context) {
     final ended = s.phase.value == CallPhase.ended;
     final r = s.remote;
     final l = s.local;
+    final theirs = (s.video && r != null && !ended && !s.remoteCamOff.value) ? r : null;
+    final mine = (s.sendingVideo && l != null && !ended && !s.camOff.value) ? l : null;
+    final swapped = _swapped && mine != null;
+    final main = swapped ? mine : theirs;
+    final small = swapped ? theirs : mine;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -374,18 +394,14 @@ class _CallState extends State<CallScreen> {
       child: Scaffold(
         body: Backdrop(
           child: Stack(fit: StackFit.expand, children: [
-            if (s.video && r != null && !ended)
-              Positioned.fill(
-                child: RTCVideoView(r,
-                    objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
-              ),
+            if (main != null) Positioned.fill(child: _video(main, mine: swapped)),
             SafeArea(
               child: Column(children: [
                 const SizedBox(height: 32),
                 _Who(
                   name: widget.partner,
                   status: _status(),
-                  big: !(s.video && r != null && !ended),
+                  big: main == null,
                 ),
                 const Spacer(),
                 Padding(
@@ -460,19 +476,16 @@ class _CallState extends State<CallScreen> {
                 ),
               ]),
             ),
-            if (s.sendingVideo && l != null && !ended)
-              Positioned(
-                top: 64,
-                left: 16,
-                width: 104,
-                height: 144,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: RTCVideoView(l,
-                      mirror: true,
-                      objectFit:
-                          RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
-                ),
+            // الصورة الصغيرة: تنسحب بالإيد، والضغط عليها يبدّل الشاشتين
+            if (small != null || swapped)
+              _DragBox(
+                onTap: () => setState(() => _swapped = !_swapped),
+                child: small != null
+                    ? _video(small, mine: !swapped)
+                    : const ColoredBox(
+                        color: Color(0xFF20264A),
+                        child: Icon(Icons.person_rounded, size: 48, color: Colors.white),
+                      ),
               ),
             // زر الرجوع للمحادثة
             if (!ended)
@@ -500,6 +513,61 @@ class _CallState extends State<CallScreen> {
                 ),
               ),
           ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// مربع صغير ينسحب بالإيد ويلزق بأقرب حافة (لازم يكون داخل Stack بحجم الشاشة)
+class _DragBox extends StatefulWidget {
+  const _DragBox({required this.child, required this.onTap});
+  final Widget child;
+  final VoidCallback onTap;
+
+  @override
+  State<_DragBox> createState() => _DragBoxState();
+}
+
+class _DragBoxState extends State<_DragBox> {
+  static const _w = 108.0, _h = 150.0, _m = 12.0;
+  Offset? _pos;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final minY = mq.padding.top + 64;
+    final maxY = math.max(minY, mq.size.height - mq.padding.bottom - _h - _m);
+    final maxX = math.max(_m, mq.size.width - _w - _m);
+    final start = _pos ?? Offset(_m, minY);
+    final p = Offset(start.dx.clamp(_m, maxX), start.dy.clamp(minY, maxY));
+    return AnimatedPositioned(
+      duration: _dragging ? Duration.zero : const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      left: p.dx,
+      top: p.dy,
+      width: _w,
+      height: _h,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onPanStart: (_) => setState(() {
+          _dragging = true;
+          _pos = p;
+        }),
+        onPanUpdate: (d) => setState(() {
+          final n = (_pos ?? p) + d.delta;
+          _pos = Offset(n.dx.clamp(_m, maxX), n.dy.clamp(minY, maxY));
+        }),
+        onPanEnd: (_) => setState(() {
+          _dragging = false;
+          final cur = _pos ?? p;
+          _pos = Offset(cur.dx + _w / 2 < mq.size.width / 2 ? _m : maxX, cur.dy);
+        }),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: IgnorePointer(child: widget.child),
         ),
       ),
     );
@@ -585,12 +653,13 @@ class _MiniCallState extends State<_MiniCall> {
         builder: (context, pip, _) {
           final r = s.remote;
           final l = s.local;
+          final theirs = (r != null && s.remoteVideoReady && !s.remoteCamOff.value) ? r : null;
           // التطبيق نفسه صار نافذة صغيرة بالجوال: نعرض الفيديو بس
-          if (pip && s.video && r != null) {
+          if (pip && s.video && theirs != null) {
             return Positioned.fill(
               child: ColoredBox(
                 color: Colors.black,
-                child: RTCVideoView(r, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
+                child: RTCVideoView(theirs, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
               ),
             );
           }
@@ -606,14 +675,18 @@ class _MiniCallState extends State<_MiniCall> {
           final p = Offset(start.dx.clamp(m, maxX), start.dy.clamp(minY, maxY));
 
           // صورته بالنافذة، وكاميرتي صغيرة بالزاوية
-          final main = (r != null && s.remoteVideoReady) ? r : l;
+          final mine = (s.sendingVideo && l != null && !s.camOff.value) ? l : null;
+          final main = theirs ?? mine;
           final body = video
               ? Stack(fit: StackFit.expand, children: [
                   if (main != null)
                     RTCVideoView(main,
+                        key: ValueKey(identical(main, l)),
                         mirror: identical(main, l),
-                        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
-                  if (s.sendingVideo && l != null && !identical(main, l))
+                        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover)
+                  else
+                    const Center(child: Icon(Icons.person_rounded, size: 48, color: Colors.white)),
+                  if (mine != null && theirs != null)
                     Positioned(
                       right: 6,
                       bottom: 6,
@@ -621,7 +694,7 @@ class _MiniCallState extends State<_MiniCall> {
                       height: 50,
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: RTCVideoView(l,
+                        child: RTCVideoView(mine,
                             mirror: true,
                             objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover),
                       ),
