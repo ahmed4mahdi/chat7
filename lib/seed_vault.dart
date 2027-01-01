@@ -52,6 +52,10 @@ class _VaultClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    // الرئيسية مغطية المحادثة: لا نعلّم الرسائل كمقروءة
+    if (_shell != null && request.url.path.endsWith('/rpc/mark_read')) {
+      return http.StreamedResponse(const Stream<List<int>>.empty(), 204, request: request);
+    }
     if (request.url.path.startsWith('/rest/')) {
       try {
         await _SeedVault.restore();
