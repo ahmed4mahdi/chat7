@@ -61,10 +61,13 @@ class Profile {
 }
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key, this.chat});
+  const ProfileScreen({super.key, this.chat, this.compact = false});
 
   /// المحادثة الحالية (null إذا غير مربوط).
   final ChatInfo? chat;
+
+  /// إعدادات الحساب بس، بدون ميزات المحادثة
+  final bool compact;
 
   @override
   State<ProfileScreen> createState() => _ProfileState();
@@ -77,7 +80,7 @@ class _ProfileState extends State<ProfileScreen> {
   String? _err;
   bool _busy = false;
   final _q = TextEditingController();
-  final _open = <String>{'account'};
+  late final _open = <String>{if (!widget.compact) 'account'};
 
   String get _uid => _db.auth.currentUser!.id;
 
@@ -275,6 +278,12 @@ class _ProfileState extends State<ProfileScreen> {
     ('danger', Icons.warning_amber_rounded, 'منطقة الخطر', ['danger']),
   ];
 
+  /// بنود تخص المحادثة: تنخفي من إعدادات الحساب
+  bool _accountOnly(_SItem it) =>
+      it.$1 != 'look' &&
+      it.$1 != 'chat' &&
+      !['تحقق', 'اهتماماتي', 'نبّهني', 'مسح', 'إلغاء'].any(it.$2.startsWith);
+
   Widget _sectionCard(BuildContext context, (String, IconData, String, List<String>) sec,
       List<Widget> tiles, bool open, bool searching) {
     final danger = sec.$1 == 'danger';
@@ -317,7 +326,8 @@ class _ProfileState extends State<ProfileScreen> {
   List<Widget> _settingsBody(BuildContext context, Profile p) {
     final q = _q.text.trim();
     final searching = q.isNotEmpty;
-    final all = _allItems(context, p);
+    var all = _allItems(context, p);
+    if (widget.compact) all = all.where(_accountOnly).toList();
     final out = <Widget>[
       ValueListenableBuilder<(int, String)?>(
         valueListenable: _updateAvail,
@@ -339,29 +349,30 @@ class _ProfileState extends State<ProfileScreen> {
                 ),
               ),
       ),
-      Padding(
-        padding: const EdgeInsets.only(bottom: _Sp.md),
-        child: TextField(
-          controller: _q,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            hintText: 'ابحث بالإعدادات',
-            prefixIcon: const Icon(Icons.search_rounded),
-            suffixIcon: searching
-                ? IconButton(
-                    tooltip: 'مسح',
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => setState(_q.clear))
-                : null,
-            filled: true,
-            fillColor: const Color(0x1FFFFFFF),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(18),
-              borderSide: const BorderSide(color: _edge),
+      if (!widget.compact)
+        Padding(
+          padding: const EdgeInsets.only(bottom: _Sp.md),
+          child: TextField(
+            controller: _q,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'ابحث بالإعدادات',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: searching
+                  ? IconButton(
+                      tooltip: 'مسح',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => setState(_q.clear))
+                  : null,
+              filled: true,
+              fillColor: const Color(0x1FFFFFFF),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(18),
+                borderSide: const BorderSide(color: _edge),
+              ),
             ),
           ),
         ),
-      ),
     ];
     var any = false;
     for (final sec in _sections) {
@@ -471,30 +482,32 @@ class _ProfileState extends State<ProfileScreen> {
                           ]),
                         ),
                         const SizedBox(height: _Sp.lg),
-                        Glass(
-                          radius: 28,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 14),
-                          child: Row(children: [
-                            const Icon(Icons.wc_rounded),
-                            const SizedBox(width: _Sp.md),
-                            const Text('الجنس',
-                                style: TextStyle(fontSize: _Fs.title)),
-                            const Spacer(),
-                            ChoiceChip(
-                              label: const Text('ذكر'),
-                              selected: p.gender == 'male',
-                              onSelected: (_) => _setGender('male'),
-                            ),
-                            const SizedBox(width: _Sp.sm),
-                            ChoiceChip(
-                              label: const Text('أنثى'),
-                              selected: p.gender == 'female',
-                              onSelected: (_) => _setGender('female'),
-                            ),
-                          ]),
-                        ),
-                        const SizedBox(height: _Sp.lg),
+                        if (!widget.compact) ...[
+                          Glass(
+                            radius: 28,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 14),
+                            child: Row(children: [
+                              const Icon(Icons.wc_rounded),
+                              const SizedBox(width: _Sp.md),
+                              const Text('الجنس',
+                                  style: TextStyle(fontSize: _Fs.title)),
+                              const Spacer(),
+                              ChoiceChip(
+                                label: const Text('ذكر'),
+                                selected: p.gender == 'male',
+                                onSelected: (_) => _setGender('male'),
+                              ),
+                              const SizedBox(width: _Sp.sm),
+                              ChoiceChip(
+                                label: const Text('أنثى'),
+                                selected: p.gender == 'female',
+                                onSelected: (_) => _setGender('female'),
+                              ),
+                            ]),
+                          ),
+                          const SizedBox(height: _Sp.lg),
+                        ],
                         ..._settingsBody(context, p),
                       ]),
                     ),

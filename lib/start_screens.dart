@@ -329,12 +329,8 @@ class _HomeShellState extends State<HomeShell> {
         ],
       );
 
-  Widget _rooms_() => _card(Icons.forum_rounded, 'الغرف العامة', 'دردشة مع الناس (18+)',
-      () => unawaited(_push(const RoomsScreen())));
-
-  Widget _home() => _page(appName, [
-        _rooms_(),
-        const Padding(
+  Widget _home() => _page(appName, const [
+        Padding(
           padding: EdgeInsets.all(_Sp.xl),
           child: Center(child: Text('منشورات الناس جاية بالتحديث القادم.', textAlign: TextAlign.center)),
         ),
@@ -351,7 +347,9 @@ class _HomeShellState extends State<HomeShell> {
         _card(Icons.favorite_rounded, '@${chat.partner}', 'محادثتك الخاصة', () => unawaited(_revealChat()))
       else
         _card(Icons.link_rounded, 'اربط شخصك', 'شارك رمز الدعوة أو أدخل رمزه', () => unawaited(_revealChat())),
-      _rooms_(),
+      _card(Icons.forum_rounded, 'الغرف العامة', 'دردشة مع الناس (18+)', () => unawaited(_push(const RoomsScreen()))),
+      _card(Icons.tune_rounded, 'إعدادات المحادثة', 'المظهر وميزات الدردشة',
+          () => unawaited(_push(ProfileScreen(chat: chat)))),
     ]);
   }
 
@@ -396,8 +394,8 @@ class _HomeShellState extends State<HomeShell> {
         Padding(padding: const EdgeInsets.all(_Sp.sm), child: Text(bio, textAlign: TextAlign.center)),
       const SizedBox(height: _Sp.lg),
       _card(Icons.edit_note_rounded, 'تعديل النبذة', 'البايو', () => unawaited(_editBio())),
-      _card(Icons.settings_rounded, 'تعديل الملف والإعدادات', 'الاسم، اليوزر، الصورة، الخصوصية', () async {
-        await _push(ProfileScreen(chat: widget.chat));
+      _card(Icons.settings_rounded, 'الإعدادات', 'الاسم، اليوزر، الصورة، الخصوصية', () async {
+        await _push(ProfileScreen(chat: widget.chat, compact: true));
         if (mounted) await _loadMe();
       }),
     ]);
