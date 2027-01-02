@@ -93,7 +93,7 @@ class _PairState extends State<PairScreen> {
       _gone = true;
       _timer?.cancel();
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => ChatScreen(chat: chat)),
+        MaterialPageRoute(builder: (_) => _BackHome(chat: chat, child: ChatScreen(chat: chat))),
         (_) => false,
       );
       return true;
