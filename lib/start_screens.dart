@@ -197,6 +197,7 @@ class _HomeShellState extends State<HomeShell> {
   Map<String, dynamic>? _me;
   List<Map<String, dynamic>>? _posts;
   String? _feedNote;
+  String _feedMode = 'all';
   bool _more = false;
   List<Map<String, dynamic>>? _liveRooms;
   String? _roomsNote;
@@ -229,10 +230,12 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _loadFeed({bool older = false}) async {
+    final mode = _feedMode;
     try {
       final before = older && (_posts?.isNotEmpty ?? false) ? _posts!.last['id'] : null;
-      final r = List<Map<String, dynamic>>.from(await _db.rpc('feed_list', params: {'p_before': before}) as List);
-      if (!mounted) return;
+      final r = List<Map<String, dynamic>>.from(
+          await _db.rpc('feed_list', params: {'p_before': before, 'p_mode': mode}) as List);
+      if (!mounted || mode != _feedMode) return;
       setState(() {
         _posts = older ? [...?_posts, ...r] : r;
         _more = r.length == 30;
@@ -437,16 +440,36 @@ class _HomeShellState extends State<HomeShell> {
         ),
       );
 
+  Widget _modeChip(String mode, String label) => Padding(
+        padding: const EdgeInsetsDirectional.only(end: 8),
+        child: ChoiceChip(
+          label: Text(label),
+          selected: _feedMode == mode,
+          onSelected: (_) {
+            setState(() {
+              _feedMode = mode;
+              _posts = null;
+              _more = false;
+            });
+            unawaited(_loadFeed());
+          },
+        ),
+      );
+
   Widget _home() {
     final posts = _posts;
     return _page(
       appName,
       [
+        Row(children: [_modeChip('all', 'الكل'), _modeChip('following', 'المتابَعين')]),
+        const SizedBox(height: _Sp.md),
         if (_feedNote != null) _empty(_feedNote!),
         if (posts == null)
           const Center(child: CircularProgressIndicator())
         else if (posts.isEmpty && _feedNote == null)
-          _empty('ماكو منشورات بعد. كن أول من ينشر من زر ➕.')
+          _empty(_feedMode == 'following'
+              ? 'ماكو منشورات من اللي تتابعهم بعد.'
+              : 'ماكو منشورات بعد. كن أول من ينشر من زر ➕.')
         else
           for (final p in posts) _PostCard(key: ValueKey(p['id']), post: p, onChanged: _loadFeed),
         if (_more) TextButton(onPressed: () => unawaited(_loadFeed(older: true)), child: const Text('المزيد')),
@@ -476,6 +499,7 @@ class _HomeShellState extends State<HomeShell> {
             leading: const CircleAvatar(child: Icon(Icons.person_rounded)),
             title: Text('${p['display_name'] ?? p['username']}'),
             subtitle: Text('@${p['username']}'),
+            onTap: () => unawaited(_push(_PostsPage(author: '${p['id']}', title: '@${p['username']}'))),
           ),
         for (final r in _rooms) _roomRow(r),
       ]);
@@ -519,6 +543,7 @@ class _HomeShellState extends State<HomeShell> {
       return Center(child: TextButton(onPressed: _loadMe, child: const Text('تحميل الملف الشخصي')));
     }
     final bio = '${me['bio'] ?? ''}';
+    final uid = _db.auth.currentUser?.id ?? '';
     return _page('@${me['username']}', [
       Center(
           child: _Avatar(path: me['avatar_path'] as String?, radius: 52, gender: me['gender'] as String?)),
@@ -529,8 +554,10 @@ class _HomeShellState extends State<HomeShell> {
       if (bio.isNotEmpty)
         Padding(padding: const EdgeInsets.all(_Sp.sm), child: Text(bio, textAlign: TextAlign.center)),
       const SizedBox(height: _Sp.lg),
-      _card(Icons.grid_view_rounded, 'منشوراتي', 'عرض وحذف',
-          () => unawaited(_push(_PostsPage(author: _db.auth.currentUser?.id ?? '', title: 'منشوراتي')))),
+      _card(Icons.grid_view_rounded, 'صفحتي ومنشوراتي', 'المتابعين والمنشورات',
+          () => unawaited(_push(_PostsPage(author: uid, title: 'صفحتي')))),
+      _card(Icons.bookmark_rounded, 'المحفوظات', 'منشورات حفظتها، يشوفها أنت بس',
+          () => unawaited(_push(const _PostsPage(mode: 'saved', title: 'المحفوظات')))),
       _card(Icons.edit_note_rounded, 'تعديل النبذة', 'البايو', () => unawaited(_editBio())),
       _card(Icons.settings_rounded, 'الإعدادات', 'الاسم، اليوزر، الصورة، الخصوصية', () async {
         await _push(ProfileScreen(chat: widget.chat, compact: true));
@@ -663,6 +690,17 @@ class _PostCardState extends State<_PostCard> {
     }
   }
 
+  Future<void> _save() async {
+    try {
+      final saved = await _db.rpc('post_toggle_save', params: {'p_post': p['id']}) == true;
+      if (!mounted) return;
+      setState(() => p['saved'] = saved);
+      _toast(context, saved ? 'انحفظ.' : 'انشال من المحفوظات.');
+    } catch (e) {
+      if (mounted) _toast(context, _postError(e));
+    }
+  }
+
   Future<void> _act(String v) async {
     final fn = v == 'delete' ? 'post_delete' : (v == 'report' ? 'post_report' : 'post_block_author');
     final title = v == 'delete' ? 'حذف المنشور؟' : (v == 'report' ? 'إبلاغ عن المنشور؟' : 'حظر @${p['username']}؟');
@@ -730,12 +768,17 @@ class _PostCardState extends State<_PostCard> {
                 icon: const Icon(Icons.mode_comment_outlined),
                 label: Text('${p['comments']}'),
               ),
-              const Spacer(),
               IconButton(
                 tooltip: 'مشاركة',
                 onPressed: () => SharePlus.instance
                     .share(ShareParams(text: '${p['body']}\n\n@${p['username']} • بيناتنا\n$_playLink')),
                 icon: const Icon(Icons.share_outlined),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: 'حفظ',
+                onPressed: _save,
+                icon: Icon(p['saved'] == true ? Icons.bookmark_rounded : Icons.bookmark_border_rounded),
               ),
             ]),
           ]),
@@ -743,10 +786,11 @@ class _PostCardState extends State<_PostCard> {
       );
 }
 
-/// منشورات شخص واحد
+/// صفحة شخص (بطاقته وزر المتابعة ومنشوراته) أو قائمة المحفوظات
 class _PostsPage extends StatefulWidget {
-  const _PostsPage({required this.author, required this.title});
-  final String author;
+  const _PostsPage({this.author, this.mode = 'all', required this.title});
+  final String? author;
+  final String mode;
   final String title;
 
   @override
@@ -755,6 +799,9 @@ class _PostsPage extends StatefulWidget {
 
 class _PostsPageState extends State<_PostsPage> {
   List<Map<String, dynamic>>? _posts;
+  Map<String, dynamic>? _user;
+  bool _busy = false;
+  bool _more = false;
 
   @override
   void initState() {
@@ -762,10 +809,22 @@ class _PostsPageState extends State<_PostsPage> {
     unawaited(_load());
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool older = false}) async {
     try {
-      final r = await _db.rpc('feed_list', params: {'p_author': widget.author}) as List;
-      if (mounted) setState(() => _posts = List<Map<String, dynamic>>.from(r));
+      final before = older && (_posts?.isNotEmpty ?? false) ? _posts!.last['id'] : null;
+      final r = List<Map<String, dynamic>>.from(await _db.rpc('feed_list',
+          params: {'p_before': before, 'p_author': widget.author, 'p_mode': widget.mode}) as List);
+      Map<String, dynamic>? user;
+      if (widget.author != null) {
+        final u = await _db.rpc('user_card', params: {'p_user': widget.author}) as List;
+        if (u.isNotEmpty) user = Map<String, dynamic>.from(u.first as Map);
+      }
+      if (!mounted) return;
+      setState(() {
+        _posts = older ? [...?_posts, ...r] : r;
+        _more = r.length == 30;
+        _user = user;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _posts ??= []);
@@ -773,16 +832,60 @@ class _PostsPageState extends State<_PostsPage> {
     }
   }
 
+  Future<void> _follow() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _db.rpc('follow_toggle', params: {'p_user': widget.author});
+      await _load();
+    } catch (e) {
+      if (mounted) _toast(context, _postError(e));
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Widget _header(Map<String, dynamic> u) {
+    final bio = '${u['bio'] ?? ''}';
+    final mine = widget.author == _db.auth.currentUser?.id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: _Sp.md),
+      child: Glass(
+        radius: 28,
+        padding: const EdgeInsets.all(_Sp.lg),
+        child: Column(children: [
+          _Avatar(path: u['avatar_path'] as String?, radius: 44),
+          const SizedBox(height: _Sp.sm),
+          Text('${u['display_name'] ?? u['username']}',
+              style: const TextStyle(fontSize: _Fs.title, fontWeight: FontWeight.w700)),
+          Text('@${u['username']}', textDirection: TextDirection.ltr),
+          if (bio.isNotEmpty) Padding(padding: const EdgeInsets.only(top: _Sp.sm), child: Text(bio, textAlign: TextAlign.center)),
+          const SizedBox(height: _Sp.sm),
+          Text('${u['followers']} متابِع  •  ${u['following']} يتابع', style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (!mine) ...[
+            const SizedBox(height: _Sp.sm),
+            u['i_follow'] == true
+                ? OutlinedButton(onPressed: _follow, child: const Text('إلغاء المتابعة'))
+                : FilledButton(onPressed: _follow, child: const Text('متابعة')),
+          ],
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final posts = _posts;
+    final user = _user;
     return _R2Page(
       title: widget.title,
       child: posts == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(_Sp.lg), children: [
+              if (user != null) _header(user),
               if (posts.isEmpty) const Center(child: Text('ماكو منشورات.')),
               for (final p in posts) _PostCard(key: ValueKey(p['id']), post: p, onChanged: _load),
+              if (_more) TextButton(onPressed: () => unawaited(_load(older: true)), child: const Text('المزيد')),
             ]),
     );
   }
@@ -885,7 +988,7 @@ class _CommentsPageState extends State<_CommentsPage> {
   }
 }
 
-/// الإعجابات والتعليقات على منشوراتي
+/// الإعجابات والتعليقات والمتابعات الجديدة
 class _ActivityPage extends StatelessWidget {
   const _ActivityPage();
 
@@ -905,9 +1008,14 @@ class _ActivityPage extends StatelessWidget {
             return ListView(children: [
               for (final a in items)
                 ListTile(
-                  leading: Icon(a['kind'] == 'like' ? Icons.favorite_rounded : Icons.mode_comment_rounded),
-                  title: Text('@${a['username']} ${a['kind'] == 'like' ? 'عجبه منشورك' : 'علّق على منشورك'}'),
-                  subtitle: Text('${a['body']}\n${_ago(a['created_at'])}'),
+                  leading: Icon(a['kind'] == 'like'
+                      ? Icons.favorite_rounded
+                      : a['kind'] == 'follow'
+                          ? Icons.person_add_rounded
+                          : Icons.mode_comment_rounded),
+                  title: Text(
+                      '@${a['username']} ${a['kind'] == 'like' ? 'عجبه منشورك' : a['kind'] == 'follow' ? 'بدأ يتابعك' : 'علّق على منشورك'}'),
+                  subtitle: Text('${a['body']}'.isEmpty ? _ago(a['created_at']) : '${a['body']}\n${_ago(a['created_at'])}'),
                 ),
             ]);
           },
