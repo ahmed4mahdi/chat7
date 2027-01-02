@@ -152,7 +152,7 @@ class _BootState extends State<Boot> {
   }
 }
 
-// ---------- الشريط السفلي: الرئيسية، الريلز، الدردشات، البحث، حسابك ----------
+// ---------- الشريط السفلي: الرئيسية، الاستكشاف، الغرف، الرسائل، الملف ----------
 
 /// الرئيسية المفتوحة حالياً (فوق المحادثة)
 _HomeShellState? _shell;
@@ -195,12 +195,18 @@ class _HomeShellState extends State<HomeShell> {
   List<Map<String, dynamic>> _rooms = const [];
   String? _searchNote;
   Map<String, dynamic>? _me;
+  List<Map<String, dynamic>>? _posts;
+  String? _feedNote;
+  bool _more = false;
+  List<Map<String, dynamic>>? _liveRooms;
+  String? _roomsNote;
 
   @override
   void initState() {
     super.initState();
     _shell = this;
     unawaited(_loadMe());
+    unawaited(_loadFeed());
   }
 
   @override
@@ -222,6 +228,42 @@ class _HomeShellState extends State<HomeShell> {
     } catch (_) {}
   }
 
+  Future<void> _loadFeed({bool older = false}) async {
+    try {
+      final before = older && (_posts?.isNotEmpty ?? false) ? _posts!.last['id'] : null;
+      final r = List<Map<String, dynamic>>.from(await _db.rpc('feed_list', params: {'p_before': before}) as List);
+      if (!mounted) return;
+      setState(() {
+        _posts = older ? [...?_posts, ...r] : r;
+        _more = r.length == 30;
+        _feedNote = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _posts ??= [];
+        _feedNote = _postError(e);
+      });
+    }
+  }
+
+  Future<void> _loadRooms() async {
+    try {
+      final r = List<Map<String, dynamic>>.from(await _db.rpc('rooms_list', params: {'p_q': ''}) as List);
+      if (!mounted) return;
+      setState(() {
+        _liveRooms = r;
+        _roomsNote = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _liveRooms ??= [];
+        _roomsNote = _roomError(e);
+      });
+    }
+  }
+
   Future<void> _push(Widget w) =>
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
 
@@ -234,6 +276,46 @@ class _HomeShellState extends State<HomeShell> {
     try {
       await _db.rpc('mark_read', params: {'p_chat': chat.id});
     } catch (_) {}
+  }
+
+  Future<void> _compose() async {
+    final store = FlutterSecureStorage();
+    if (await store.read(key: 'posts_rules') == null) {
+      if (!mounted) return;
+      final ok = await _confirm(
+          context,
+          'قواعد النشر',
+          'للبالغين فقط. ممنوع الإساءة والمحتوى الجنسي والتحرش ونشر معلومات الغير. المنشور عام ويشوفه الكل. المخالف ينحذف محتواه وينحظر.',
+          'أوافق');
+      if (!ok) return;
+      await store.write(key: 'posts_rules', value: '1');
+    }
+    if (!mounted) return;
+    final c = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('منشور جديد'),
+        content: TextField(
+            controller: c,
+            maxLength: 1000,
+            maxLines: 6,
+            minLines: 3,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: 'شنو ديدور ببالك؟')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('نشر')),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty) return;
+    try {
+      await _db.rpc('post_create', params: {'p_body': text});
+      await _loadFeed();
+    } catch (e) {
+      if (mounted) _toast(context, _postError(e));
+    }
   }
 
   Future<void> _editBio() async {
@@ -319,41 +401,68 @@ class _HomeShellState extends State<HomeShell> {
         ),
       );
 
-  Widget _page(String title, List<Widget> kids) => ListView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.all(_Sp.lg),
-        children: [
-          Text(title, style: const TextStyle(fontSize: _Fs.display, fontWeight: FontWeight.w800)),
-          const SizedBox(height: _Sp.lg),
-          ...kids,
-        ],
-      );
-
-  Widget _home() => _page(appName, const [
-        Padding(
-          padding: EdgeInsets.all(_Sp.xl),
-          child: Center(child: Text('منشورات الناس جاية بالتحديث القادم.', textAlign: TextAlign.center)),
-        ),
-      ]);
-
-  Widget _reels() => _page('الريلز', const [
-        Padding(padding: EdgeInsets.all(_Sp.xl), child: Center(child: Text('الريلز جاية قريباً.'))),
-      ]);
-
-  Widget _chats() {
-    final chat = widget.chat;
-    return _page('الدردشات', [
-      if (chat != null)
-        _card(Icons.favorite_rounded, '@${chat.partner}', 'محادثتك الخاصة', () => unawaited(_revealChat()))
-      else
-        _card(Icons.link_rounded, 'اربط شخصك', 'شارك رمز الدعوة أو أدخل رمزه', () => unawaited(_revealChat())),
-      _card(Icons.forum_rounded, 'الغرف العامة', 'دردشة مع الناس (18+)', () => unawaited(_push(const RoomsScreen()))),
-      _card(Icons.tune_rounded, 'إعدادات المحادثة', 'المظهر وميزات الدردشة',
-          () => unawaited(_push(ProfileScreen(chat: chat)))),
-    ]);
+  Widget _page(String title, List<Widget> kids, {Future<void> Function()? refresh, List<Widget> actions = const []}) {
+    final list = ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(_Sp.lg, _Sp.lg, _Sp.lg, 110),
+      children: [
+        Row(children: [
+          Expanded(child: Text(title, style: const TextStyle(fontSize: _Fs.display, fontWeight: FontWeight.w800))),
+          ...actions,
+        ]),
+        const SizedBox(height: _Sp.lg),
+        ...kids,
+      ],
+    );
+    return refresh == null ? list : RefreshIndicator(onRefresh: refresh, child: list);
   }
 
-  Widget _searchTab() => _page('البحث', [
+  Widget _empty(String text) => Padding(
+        padding: const EdgeInsets.all(_Sp.xl),
+        child: Center(child: Text(text, textAlign: TextAlign.center)),
+      );
+
+  Widget _roomRow(Map<String, dynamic> r) => Padding(
+        padding: const EdgeInsets.only(bottom: _Sp.md),
+        child: Glass(
+          radius: 22,
+          padding: const EdgeInsets.symmetric(vertical: _Sp.xs),
+          child: ListTile(
+            leading: _roomBadge(r['icon'], r['color'], size: 46),
+            title: Text('${r['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text('${r['handle'] == null ? '' : '@${r['handle']} • '}${r['members']} عضو'),
+            onTap: () => unawaited(_openRoom(r)),
+          ),
+        ),
+      );
+
+  Widget _home() {
+    final posts = _posts;
+    return _page(
+      appName,
+      [
+        if (_feedNote != null) _empty(_feedNote!),
+        if (posts == null)
+          const Center(child: CircularProgressIndicator())
+        else if (posts.isEmpty && _feedNote == null)
+          _empty('ماكو منشورات بعد. كن أول من ينشر من زر ➕.')
+        else
+          for (final p in posts) _PostCard(key: ValueKey(p['id']), post: p, onChanged: _loadFeed),
+        if (_more) TextButton(onPressed: () => unawaited(_loadFeed(older: true)), child: const Text('المزيد')),
+      ],
+      refresh: _loadFeed,
+      actions: [
+        IconButton(tooltip: 'منشور جديد', onPressed: _compose, icon: const Icon(Icons.add_box_outlined)),
+        IconButton(
+            tooltip: 'الإشعارات',
+            onPressed: () => unawaited(_push(const _ActivityPage())),
+            icon: const Icon(Icons.favorite_border_rounded)),
+      ],
+    );
+  }
+
+  Widget _exploreTab() => _page('الاستكشاف', [
         TextField(
           controller: _q,
           onChanged: _search,
@@ -368,14 +477,41 @@ class _HomeShellState extends State<HomeShell> {
             title: Text('${p['display_name'] ?? p['username']}'),
             subtitle: Text('@${p['username']}'),
           ),
-        for (final r in _rooms)
-          ListTile(
-            leading: const CircleAvatar(child: Icon(Icons.forum_rounded)),
-            title: Text('${r['name']}'),
-            subtitle: Text('${r['handle'] == null ? '' : '@${r['handle']} • '}${r['members']} عضو'),
-            onTap: () => unawaited(_openRoom(r)),
-          ),
+        for (final r in _rooms) _roomRow(r),
       ]);
+
+  Widget _roomsTab() {
+    final rooms = _liveRooms;
+    return _page(
+      'الغرف',
+      [
+        _card(Icons.add_circle_outline_rounded, 'كل الغرف وإنشاء غرفة', 'التصنيفات وغرفك', () async {
+          await _push(const RoomsScreen());
+          if (mounted) await _loadRooms();
+        }),
+        if (_roomsNote != null) _empty(_roomsNote!),
+        if (rooms == null)
+          const Center(child: CircularProgressIndicator())
+        else if (rooms.isEmpty && _roomsNote == null)
+          _empty('ماكو غرف بعد.')
+        else
+          for (final r in rooms) _roomRow(r),
+      ],
+      refresh: _loadRooms,
+    );
+  }
+
+  Widget _messages() {
+    final chat = widget.chat;
+    return _page('الرسائل', [
+      if (chat != null)
+        _card(Icons.favorite_rounded, '@${chat.partner}', 'محادثتك الخاصة', () => unawaited(_revealChat()))
+      else
+        _card(Icons.link_rounded, 'اربط شخصك', 'شارك رمز الدعوة أو أدخل رمزه', () => unawaited(_revealChat())),
+      _card(Icons.tune_rounded, 'إعدادات المحادثة', 'المظهر وميزات الدردشة',
+          () => unawaited(_push(ProfileScreen(chat: chat)))),
+    ]);
+  }
 
   Widget _account() {
     final me = _me;
@@ -393,6 +529,8 @@ class _HomeShellState extends State<HomeShell> {
       if (bio.isNotEmpty)
         Padding(padding: const EdgeInsets.all(_Sp.sm), child: Text(bio, textAlign: TextAlign.center)),
       const SizedBox(height: _Sp.lg),
+      _card(Icons.grid_view_rounded, 'منشوراتي', 'عرض وحذف',
+          () => unawaited(_push(_PostsPage(author: _db.auth.currentUser?.id ?? '', title: 'منشوراتي')))),
       _card(Icons.edit_note_rounded, 'تعديل النبذة', 'البايو', () => unawaited(_editBio())),
       _card(Icons.settings_rounded, 'الإعدادات', 'الاسم، اليوزر، الصورة، الخصوصية', () async {
         await _push(ProfileScreen(chat: widget.chat, compact: true));
@@ -400,6 +538,43 @@ class _HomeShellState extends State<HomeShell> {
       }),
     ]);
   }
+
+  /// شريط سفلي زجاجي: تمويه للخلفية وحد أبيض شفاف
+  Widget _bar() => SafeArea(
+        minimum: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(30),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0x1FFFFFFF),
+                borderRadius: BorderRadius.circular(30),
+                border: Border.all(color: _edge),
+              ),
+              child: NavigationBar(
+                height: 66,
+                backgroundColor: Colors.transparent,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                indicatorColor: const Color(0x660A84FF),
+                selectedIndex: _i,
+                onDestinationSelected: (v) {
+                  setState(() => _i = v);
+                  if (v == 2) unawaited(_loadRooms());
+                },
+                destinations: const [
+                  NavigationDestination(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
+                  NavigationDestination(icon: Icon(Icons.explore_rounded), label: 'الاستكشاف'),
+                  NavigationDestination(icon: Icon(Icons.graphic_eq_rounded), label: 'الغرف'),
+                  NavigationDestination(icon: Icon(Icons.send_rounded), label: 'الرسائل'),
+                  NavigationDestination(icon: Icon(Icons.person_rounded), label: 'ملفي'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -413,28 +588,329 @@ class _HomeShellState extends State<HomeShell> {
           }
         },
         child: Scaffold(
+          extendBody: true,
           body: Backdrop(
             child: SafeArea(
-              child: switch (_i) {
-                0 => _home(),
-                1 => _reels(),
-                2 => _chats(),
-                3 => _searchTab(),
-                _ => _account(),
-              },
+              bottom: false,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: KeyedSubtree(
+                  key: ValueKey(_i),
+                  child: switch (_i) {
+                    0 => _home(),
+                    1 => _exploreTab(),
+                    2 => _roomsTab(),
+                    3 => _messages(),
+                    _ => _account(),
+                  },
+                ),
+              ),
             ),
           ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _i,
-            onDestinationSelected: (v) => setState(() => _i = v),
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
-              NavigationDestination(icon: Icon(Icons.smart_display_rounded), label: 'الريلز'),
-              NavigationDestination(icon: Icon(Icons.send_rounded), label: 'الدردشات'),
-              NavigationDestination(icon: Icon(Icons.search_rounded), label: 'البحث'),
-              NavigationDestination(icon: Icon(Icons.person_rounded), label: 'حسابك'),
-            ],
-          ),
+          bottomNavigationBar: _bar(),
+        ),
+      );
+}
+
+// ---------- المنشورات ----------
+
+String _postError(Object e) {
+  final m = e is PostgrestException ? e.message : '';
+  if (m.contains('adults_only')) return 'المنشورات للبالغين فقط. تأكد من تاريخ ميلادك.';
+  if (m.contains('post_limit')) return 'وصلت حد 10 منشورات باليوم.';
+  return _roomError(e);
+}
+
+String _ago(Object? iso) {
+  final d = DateTime.tryParse('$iso');
+  if (d == null) return '';
+  final x = DateTime.now().difference(d.toLocal());
+  if (x.inMinutes < 1) return 'الآن';
+  if (x.inHours < 1) return 'قبل ${x.inMinutes} د';
+  if (x.inDays < 1) return 'قبل ${x.inHours} س';
+  return 'قبل ${x.inDays} يوم';
+}
+
+class _PostCard extends StatefulWidget {
+  const _PostCard({super.key, required this.post, required this.onChanged});
+  final Map<String, dynamic> post;
+  final Future<void> Function() onChanged;
+
+  @override
+  State<_PostCard> createState() => _PostCardState();
+}
+
+class _PostCardState extends State<_PostCard> {
+  bool _busy = false;
+  Map<String, dynamic> get p => widget.post;
+  bool get _mine => p['author'] == _db.auth.currentUser?.id;
+
+  Future<void> _like() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      final liked = await _db.rpc('post_toggle_like', params: {'p_post': p['id']}) == true;
+      if (mounted) {
+        setState(() {
+          if (liked != (p['liked'] == true)) p['likes'] = (p['likes'] as num).toInt() + (liked ? 1 : -1);
+          p['liked'] = liked;
+        });
+      }
+    } catch (e) {
+      if (mounted) _toast(context, _postError(e));
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _act(String v) async {
+    final fn = v == 'delete' ? 'post_delete' : (v == 'report' ? 'post_report' : 'post_block_author');
+    final title = v == 'delete' ? 'حذف المنشور؟' : (v == 'report' ? 'إبلاغ عن المنشور؟' : 'حظر @${p['username']}؟');
+    if (!await _confirm(context, title, v == 'block' ? 'الحظر يشمل كل التطبيق.' : '', 'تأكيد')) return;
+    try {
+      await _db.rpc(fn, params: {'p_post': p['id']});
+      if (mounted) _toast(context, 'تم.');
+      await widget.onChanged();
+    } catch (e) {
+      if (mounted) _toast(context, _postError(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: _Sp.md),
+        child: Glass(
+          radius: 24,
+          padding: const EdgeInsets.all(_Sp.md),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => _PostsPage(author: '${p['author']}', title: '@${p['username']}'))),
+                  child: Row(children: [
+                    _Avatar(path: p['avatar_path'] as String?, radius: 20),
+                    const SizedBox(width: _Sp.sm),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${p['display_name'] ?? p['username']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('@${p['username']} • ${_ago(p['created_at'])}',
+                            style: const TextStyle(fontSize: _Fs.small, color: Color(0x99FFFFFF))),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+              PopupMenuButton<String>(
+                onSelected: _act,
+                itemBuilder: (_) => [
+                  if (_mine) const PopupMenuItem(value: 'delete', child: Text('حذف')),
+                  if (!_mine) const PopupMenuItem(value: 'report', child: Text('إبلاغ')),
+                  if (!_mine) const PopupMenuItem(value: 'block', child: Text('حظر صاحب المنشور')),
+                ],
+              ),
+            ]),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: _Sp.sm),
+              child: Text('${p['body']}', style: const TextStyle(fontSize: 16, height: 1.5)),
+            ),
+            Row(children: [
+              TextButton.icon(
+                onPressed: _like,
+                icon: Icon(p['liked'] == true ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                    color: p['liked'] == true ? const Color(0xFFFF5FA2) : null),
+                label: Text('${p['likes']}'),
+              ),
+              TextButton.icon(
+                onPressed: () async {
+                  await Navigator.of(context)
+                      .push(MaterialPageRoute(builder: (_) => _CommentsPage(post: p['id'] as int)));
+                  await widget.onChanged();
+                },
+                icon: const Icon(Icons.mode_comment_outlined),
+                label: Text('${p['comments']}'),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: 'مشاركة',
+                onPressed: () => SharePlus.instance
+                    .share(ShareParams(text: '${p['body']}\n\n@${p['username']} • بيناتنا\n$_playLink')),
+                icon: const Icon(Icons.share_outlined),
+              ),
+            ]),
+          ]),
+        ),
+      );
+}
+
+/// منشورات شخص واحد
+class _PostsPage extends StatefulWidget {
+  const _PostsPage({required this.author, required this.title});
+  final String author;
+  final String title;
+
+  @override
+  State<_PostsPage> createState() => _PostsPageState();
+}
+
+class _PostsPageState extends State<_PostsPage> {
+  List<Map<String, dynamic>>? _posts;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await _db.rpc('feed_list', params: {'p_author': widget.author}) as List;
+      if (mounted) setState(() => _posts = List<Map<String, dynamic>>.from(r));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _posts ??= []);
+      _toast(context, _postError(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final posts = _posts;
+    return _R2Page(
+      title: widget.title,
+      child: posts == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(padding: const EdgeInsets.all(_Sp.lg), children: [
+              if (posts.isEmpty) const Center(child: Text('ماكو منشورات.')),
+              for (final p in posts) _PostCard(key: ValueKey(p['id']), post: p, onChanged: _load),
+            ]),
+    );
+  }
+}
+
+class _CommentsPage extends StatefulWidget {
+  const _CommentsPage({required this.post});
+  final int post;
+
+  @override
+  State<_CommentsPage> createState() => _CommentsPageState();
+}
+
+class _CommentsPageState extends State<_CommentsPage> {
+  final _c = TextEditingController();
+  List<Map<String, dynamic>>? _items;
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await _db.rpc('post_comments_list', params: {'p_post': widget.post}) as List;
+      if (mounted) setState(() => _items = List<Map<String, dynamic>>.from(r));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _items ??= []);
+      _toast(context, _postError(e));
+    }
+  }
+
+  Future<void> _send() async {
+    final text = _c.text.trim();
+    if (text.isEmpty || _sending) return;
+    _sending = true;
+    try {
+      await _db.rpc('post_comment', params: {'p_post': widget.post, 'p_body': text});
+      if (mounted) _c.clear();
+      await _load();
+    } catch (e) {
+      if (mounted) _toast(context, _postError(e));
+    } finally {
+      _sending = false;
+    }
+  }
+
+  Future<void> _delete(Object id) async {
+    if (!await _confirm(context, 'حذف التعليق؟', '', 'حذف')) return;
+    try {
+      await _db.rpc('post_comment_delete', params: {'p_comment': id});
+      await _load();
+    } catch (e) {
+      if (mounted) _toast(context, _postError(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _items;
+    return _R2Page(
+      title: 'التعليقات',
+      child: Column(children: [
+        Expanded(
+          child: items == null
+              ? const Center(child: CircularProgressIndicator())
+              : ListView(children: [
+                  if (items.isEmpty) const Padding(padding: EdgeInsets.all(_Sp.xl), child: Center(child: Text('ماكو تعليقات بعد.'))),
+                  for (final c in items)
+                    ListTile(
+                      title: Text('@${c['username']} • ${_ago(c['created_at'])}',
+                          style: const TextStyle(fontSize: _Fs.small)),
+                      subtitle: Text('${c['body']}', style: const TextStyle(fontSize: 15)),
+                      onLongPress: () => unawaited(_delete(c['id'] as Object)),
+                    ),
+                ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(_Sp.sm),
+          child: Row(children: [
+            Expanded(
+                child: TextField(
+                    controller: _c,
+                    maxLength: 500,
+                    decoration: const InputDecoration(hintText: 'اكتب تعليق', counterText: ''))),
+            IconButton.filled(tooltip: 'إرسال', onPressed: _send, icon: const Icon(Icons.send_rounded)),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+/// الإعجابات والتعليقات على منشوراتي
+class _ActivityPage extends StatelessWidget {
+  const _ActivityPage();
+
+  Future<List<Map<String, dynamic>>> _load() async =>
+      List<Map<String, dynamic>>.from(await _db.rpc('my_activity') as List);
+
+  @override
+  Widget build(BuildContext context) => _R2Page(
+        title: 'الإشعارات',
+        child: FutureBuilder<List<Map<String, dynamic>>>(
+          future: _load(),
+          builder: (context, snap) {
+            if (snap.hasError) return const Center(child: Text('تعذر التحميل.'));
+            final items = snap.data;
+            if (items == null) return const Center(child: CircularProgressIndicator());
+            if (items.isEmpty) return const Center(child: Text('ماكو تفاعلات بعد.'));
+            return ListView(children: [
+              for (final a in items)
+                ListTile(
+                  leading: Icon(a['kind'] == 'like' ? Icons.favorite_rounded : Icons.mode_comment_rounded),
+                  title: Text('@${a['username']} ${a['kind'] == 'like' ? 'عجبه منشورك' : 'علّق على منشورك'}'),
+                  subtitle: Text('${a['body']}\n${_ago(a['created_at'])}'),
+                ),
+            ]);
+          },
         ),
       );
 }
