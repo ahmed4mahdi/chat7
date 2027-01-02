@@ -12,7 +12,7 @@ class AdminHome extends StatefulWidget {
 class _AdminHomeState extends State<AdminHome> {
   int _i = 0;
 
-  static const _titles = ['الرئيسية', 'المستخدمون', 'البلاغات والملاحظات', 'الأخطاء والسجل', 'التحكم عن بعد', 'الغرف العامة'];
+  static const _titles = ['الرئيسية', 'المستخدمون', 'البلاغات والملاحظات', 'الأخطاء والسجل', 'التحكم عن بعد', 'المحتوى العام'];
 
   Future<void> _signOut() async {
     final ok = await _confirm(context,
@@ -41,7 +41,7 @@ class _AdminHomeState extends State<AdminHome> {
           ReportsPage(),
           ErrorsPage(),
           ControlPage(),
-          RoomsPage(),
+          ContentPage(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -53,7 +53,7 @@ class _AdminHomeState extends State<AdminHome> {
           NavigationDestination(icon: Icon(Icons.flag_rounded), label: 'البلاغات'),
           NavigationDestination(icon: Icon(Icons.bug_report_rounded), label: 'الأخطاء'),
           NavigationDestination(icon: Icon(Icons.tune_rounded), label: 'التحكم'),
-          NavigationDestination(icon: Icon(Icons.forum_rounded), label: 'الغرف'),
+          NavigationDestination(icon: Icon(Icons.forum_rounded), label: 'المحتوى'),
         ],
       ),
     );
