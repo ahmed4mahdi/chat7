@@ -280,6 +280,7 @@ class _MoreCategoryScreen extends StatelessWidget {
 String _roomError(Object e) {
   final m = e is PostgrestException ? '${e.code} ${e.message}' : '';
   if (m.contains('adults_only')) return 'الغرف للبالغين فقط. تأكد من تاريخ ميلادك بالملف الشخصي.';
+  if (m.contains('admins_only')) return 'الكتابة بهاي الغرفة للمشرفين بس.';
   if (m.contains('room_limit')) return 'تگدر تنشئ غرفتين باليوم بس.';
   if (m.contains('23505')) return 'اسم الغرفة أو المعرّف مأخوذ.';
   if (m.contains('bad_name')) return 'اسم الغرفة من 3 إلى 40 حرف.';
@@ -304,8 +305,35 @@ Future<bool> _confirm(BuildContext context, String title, String body, String ye
     false;
 
 const _roomCategories = ['عام', 'تعارف', 'ألعاب', 'دراسة', 'موسيقى', 'رياضة', 'تقنية'];
+const _roomIcons = ['💬', '🎮', '📚', '🎵', '⚽', '💻', '☕', '🌙', '❤️', '🔥'];
+const _roomColors = <List<Color>>[
+  [Color(0xFF1A4FB8), Color(0xFF0A84FF)],
+  [Color(0xFF4B1D7A), Color(0xFF9B51E0)],
+  [Color(0xFF0F5E4A), Color(0xFF26A17B)],
+  [Color(0xFF8A2B4B), Color(0xFFE0567F)],
+  [Color(0xFF8A4B0F), Color(0xFFE08A2E)],
+  [Color(0xFF232733), Color(0xFF4A5068)],
+];
 
-/// الصفحة الرئيسية للتواصل: استكشف (بحث موحد وبطاقات)، غرفك، الإعدادات
+LinearGradient _roomGradient(Object? c) {
+  final i = (c as num?)?.toInt() ?? 0;
+  return LinearGradient(
+      begin: Alignment.topRight, end: Alignment.bottomLeft, colors: _roomColors[i.clamp(0, _roomColors.length - 1)]);
+}
+
+Widget _roomBadge(Object? icon, Object? color, {double size = 52}) => Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        gradient: _roomGradient(color),
+        borderRadius: BorderRadius.circular(size * 0.32),
+        border: Border.all(color: const Color(0x66FFFFFF)),
+      ),
+      child: Text('${icon ?? '💬'}', style: TextStyle(fontSize: size * 0.48)),
+    );
+
+/// قسم الغرف: استكشف (بحث وبطاقات)، غرفك، الإعدادات
 class RoomsScreen extends StatefulWidget {
   const RoomsScreen({super.key});
 
@@ -317,7 +345,6 @@ class _RoomsState extends State<RoomsScreen> {
   final _q = TextEditingController();
   Timer? _debounce;
   List<Map<String, dynamic>>? _rooms;
-  List<Map<String, dynamic>> _people = const [];
   String? _category;
   String? _error;
   bool _discoverable = false;
@@ -366,16 +393,12 @@ class _RoomsState extends State<RoomsScreen> {
 
   Future<void> _load() async {
     final seq = ++_seq;
-    final q = _q.text.trim();
     try {
-      final rooms = List<Map<String, dynamic>>.from(await _db.rpc('rooms_list', params: {'p_q': q}) as List);
-      final people = q.length < 3
-          ? <Map<String, dynamic>>[]
-          : List<Map<String, dynamic>>.from(await _db.rpc('search_users', params: {'p_q': q}) as List);
+      final rooms = List<Map<String, dynamic>>.from(
+          await _db.rpc('rooms_list', params: {'p_q': _q.text.trim()}) as List);
       if (!mounted || seq != _seq) return;
       setState(() {
         _rooms = rooms;
-        _people = people;
         _error = null;
       });
     } catch (e) {
@@ -403,16 +426,6 @@ class _RoomsState extends State<RoomsScreen> {
     await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => RoomScreen(id: r['id'] as int, name: '${r['name']}', owner: '${r['owner']}')));
     if (mounted) await _load();
-  }
-
-  Future<void> _leave(Map<String, dynamic> r) async {
-    if (!await _confirm(context, 'مغادرة «${r['name']}»؟', 'تگدر ترجع لها من استكشف.', 'مغادرة')) return;
-    try {
-      await _db.rpc('room_leave', params: {'p_room': r['id']});
-      await _load();
-    } catch (e) {
-      if (mounted) _toast(context, _roomError(e));
-    }
   }
 
   Future<void> _create() async {
@@ -461,37 +474,44 @@ class _RoomsState extends State<RoomsScreen> {
     }
   }
 
-  Widget _card(Map<String, dynamic> r, {bool mine = false}) => Padding(
+  Widget _card(Map<String, dynamic> r) => Padding(
         padding: const EdgeInsets.only(bottom: _Sp.md),
-        child: Glass(
-          radius: 24,
-          padding: const EdgeInsets.all(_Sp.md),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            CircleAvatar(
-              radius: 26,
-              backgroundColor: _blue,
-              child: Text('${r['name']}'.characters.first,
-                  style: const TextStyle(fontSize: 22, color: Colors.white, fontWeight: FontWeight.w800)),
-            ),
-            const SizedBox(width: _Sp.md),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${r['name']}', style: const TextStyle(fontSize: _Fs.title, fontWeight: FontWeight.w700)),
-                if (r['handle'] != null)
-                  Text('@${r['handle']}',
-                      textDirection: TextDirection.ltr,
-                      style: const TextStyle(fontSize: _Fs.small, color: Color(0xFF9CD0FF))),
-                if ('${r['description'] ?? ''}'.isNotEmpty)
-                  Text('${r['description']}', maxLines: 2, overflow: TextOverflow.ellipsis),
-                Text('${r['category']} • ${r['members']} عضو',
-                    style: const TextStyle(fontSize: _Fs.small, color: Color(0x99FFFFFF))),
+        child: _Press(
+          onTap: () => unawaited(_enter(r)),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(22),
+            child: ColoredBox(
+              color: const Color(0xFF1B2142),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Container(height: 46, decoration: BoxDecoration(gradient: _roomGradient(r['color']))),
+                Padding(
+                  padding: const EdgeInsets.all(_Sp.md),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    _roomBadge(r['icon'], r['color']),
+                    const SizedBox(width: _Sp.md),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${r['name']}',
+                            style: const TextStyle(fontSize: _Fs.title, fontWeight: FontWeight.w700, color: Colors.white)),
+                        if (r['handle'] != null)
+                          Text('@${r['handle']}',
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(fontSize: _Fs.small, color: Color(0xFF9CD0FF))),
+                        if ('${r['description'] ?? ''}'.isNotEmpty)
+                          Text('${r['description']}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Color(0xCCFFFFFF))),
+                        const SizedBox(height: 4),
+                        Text('👥 ${r['members']}  •  ${r['category']}${r['joined'] == true ? '  •  منضم ✓' : ''}',
+                            style: const TextStyle(fontSize: _Fs.small, color: Color(0x99FFFFFF))),
+                      ]),
+                    ),
+                  ]),
+                ),
               ]),
             ),
-            Column(children: [
-              FilledButton(onPressed: () => _enter(r), child: const Text('دخول')),
-              if (mine) TextButton(onPressed: () => _leave(r), child: const Text('مغادرة')),
-            ]),
-          ]),
+          ),
         ),
       );
 
@@ -508,11 +528,9 @@ class _RoomsState extends State<RoomsScreen> {
   @override
   Widget build(BuildContext context) {
     final rooms = _rooms;
-    final shown = (rooms ?? const <Map<String, dynamic>>[])
-        .where((r) => _category == null || r['category'] == _category)
-        .toList();
-    final mine = (rooms ?? const <Map<String, dynamic>>[]).where((r) => r['joined'] == true).toList();
-    final searching = _q.text.trim().isNotEmpty;
+    final all = rooms ?? const <Map<String, dynamic>>[];
+    final shown = all.where((r) => _category == null || r['category'] == _category).toList();
+    final mine = all.where((r) => r['joined'] == true).toList();
     return _R2Page(
       title: 'الغرف العامة',
       child: rooms == null
@@ -529,7 +547,7 @@ class _RoomsState extends State<RoomsScreen> {
                         controller: _q,
                         onChanged: _search,
                         decoration: const InputDecoration(
-                            hintText: 'ابحث عن غرفة أو شخص (@)', prefixIcon: Icon(Icons.search_rounded)),
+                            hintText: 'ابحث عن غرفة (@)', prefixIcon: Icon(Icons.search_rounded)),
                       ),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -546,21 +564,12 @@ class _RoomsState extends State<RoomsScreen> {
                       ),
                       FilledButton.icon(onPressed: _create, icon: const Icon(Icons.add_rounded), label: const Text('أنشئ غرفة')),
                       const SizedBox(height: _Sp.md),
-                      if (_people.isNotEmpty) const Text('أشخاص'),
-                      for (final p in _people)
-                        ListTile(
-                          leading: const CircleAvatar(child: Icon(Icons.person_rounded)),
-                          title: Text('${p['display_name'] ?? p['username']}'),
-                          subtitle: Text(
-                              '@${p['username']}${p['status_text'] == null ? '' : ' • ${p['status_text']}'}'),
-                        ),
-                      if (searching && _people.isNotEmpty) const Text('غرف'),
                       if (shown.isEmpty) const Center(child: Text('ماكو غرف مطابقة.')),
                       for (final r in shown) _card(r),
                     ]),
                     _list([
                       if (mine.isEmpty) const Center(child: Text('ما انضميت لأي غرفة بعد.')),
-                      for (final r in mine) _card(r, mine: true),
+                      for (final r in mine) _card(r),
                     ]),
                     _list([
                       SwitchListTile(
@@ -585,6 +594,8 @@ class _RoomsState extends State<RoomsScreen> {
   }
 }
 
+// ---------- داخل الغرفة ----------
+
 class RoomScreen extends StatefulWidget {
   const RoomScreen({super.key, required this.id, required this.name, required this.owner});
   final int id;
@@ -599,18 +610,26 @@ class _RoomState extends State<RoomScreen> {
   final _c = TextEditingController();
   Timer? _timer;
   List<Map<String, dynamic>>? _msgs;
+  Map<String, dynamic>? _info;
   bool _loading = false;
   bool _sending = false;
+  int _tick = 0;
 
   String get _me => _db.auth.currentUser?.id ?? '';
-  bool get _mineRoom => widget.owner == _me;
+  String get _role => '${_info?['my_role'] ?? (widget.owner == _me ? 'owner' : 'member')}';
+  bool get _staff => _role == 'owner' || _role == 'admin';
+  bool get _canWrite => _info?['admins_only'] != true || _staff;
 
   @override
   void initState() {
     super.initState();
+    unawaited(_loadInfo());
     unawaited(_load());
     // تحديث دوري: يحترم الحذف والحظر لأن قاعدة البيانات تخفيها
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => unawaited(_load()));
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(_load());
+      if (++_tick % 5 == 0) unawaited(_loadInfo());
+    });
   }
 
   @override
@@ -620,13 +639,20 @@ class _RoomState extends State<RoomScreen> {
     super.dispose();
   }
 
+  Future<void> _loadInfo() async {
+    try {
+      final r = await _db.rpc('room_info', params: {'p_room': widget.id}) as List;
+      if (mounted && r.isNotEmpty) setState(() => _info = Map<String, dynamic>.from(r.first as Map));
+    } catch (_) {}
+  }
+
   Future<void> _load() async {
     if (_loading) return;
     _loading = true;
     try {
       final r = await _db
           .from('room_messages')
-          .select('id,sender,sender_name,body')
+          .select('id,sender,sender_name,body,created_at')
           .eq('room_id', widget.id)
           .order('id', ascending: false)
           .limit(100);
@@ -679,7 +705,8 @@ class _RoomState extends State<RoomScreen> {
             );
         return SafeArea(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (mine || _mineRoom)
+            item(Icons.copy_rounded, 'نسخ', () => unawaited(Clipboard.setData(ClipboardData(text: '${m['body']}')))),
+            if (mine || _staff)
               item(Icons.delete_rounded, 'حذف الرسالة',
                   () => unawaited(_rpc('room_delete_message', {'p_message': id}, 'انحذفت.'))),
             if (!mine) ...[
@@ -690,7 +717,7 @@ class _RoomState extends State<RoomScreen> {
                   await _rpc('room_block', {'p_message': id}, 'انحظر.');
                 }
               }),
-              if (_mineRoom)
+              if (_staff)
                 item(Icons.person_off_rounded, 'طرد من الغرفة',
                     () => unawaited(_rpc('room_ban', {'p_room': widget.id, 'p_user': m['sender']}, 'انطرد.'))),
             ],
@@ -700,89 +727,344 @@ class _RoomState extends State<RoomScreen> {
     );
   }
 
-  Future<void> _deleteRoom() async {
-    if (!await _confirm(context, 'حذف الغرفة؟', 'تختفي عن الكل.', 'حذف')) return;
-    try {
-      await _db.rpc('room_delete', params: {'p_room': widget.id});
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) _toast(context, _roomError(e));
+  Future<void> _openInfo() async {
+    await _loadInfo();
+    if (!mounted || _info == null) return;
+    final left = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => _RoomInfoScreen(id: widget.id, info: _info!)));
+    if (!mounted) return;
+    if (left == true) {
+      Navigator.of(context).pop();
+      return;
     }
+    await _loadInfo();
+  }
+
+  String _clock(Object? iso) {
+    final d = DateTime.tryParse('$iso')?.toLocal();
+    return d == null ? '' : '${_two(d.hour)}:${_two(d.minute)}';
+  }
+
+  Widget _bubble(Map<String, dynamic> m) {
+    final mine = m['sender'] == _me;
+    final name = '${m['sender_name']}';
+    final hue = (name.hashCode % 360).abs().toDouble();
+    final color = HSLColor.fromAHSL(1, hue, 0.65, 0.68).toColor();
+    final bubble = GestureDetector(
+      onLongPress: () => _actions(m),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.72),
+        decoration: BoxDecoration(
+          color: mine ? const Color(0xFF1F6FEB) : const Color(0xFF222A4D),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          if (!mine)
+            Text('@$name${m['sender'] == widget.owner ? '  👑' : ''}',
+                textDirection: TextDirection.ltr,
+                style: TextStyle(fontSize: _Fs.small, fontWeight: FontWeight.w700, color: color)),
+          Text('${m['body']}', style: const TextStyle(color: Colors.white)),
+          Text(_clock(m['created_at']), style: const TextStyle(fontSize: 10, color: Color(0x99FFFFFF))),
+        ]),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: mine ? MainAxisAlignment.start : MainAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        textDirection: TextDirection.rtl,
+        children: [
+          if (!mine) ...[
+            CircleAvatar(
+                radius: 15,
+                backgroundColor: color,
+                child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+                    style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w800))),
+            const SizedBox(width: 6),
+          ],
+          bubble,
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final msgs = _msgs;
+    final info = _info;
     return Scaffold(
-      body: Backdrop(
-        child: SafeArea(
-          child: Column(children: [
-            Row(children: [
+      backgroundColor: const Color(0xFF10152E),
+      body: SafeArea(
+        child: Column(children: [
+          Container(
+            decoration: BoxDecoration(gradient: _roomGradient(info?['color'])),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            child: Row(children: [
               IconButton(
                   tooltip: 'رجوع',
                   onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.arrow_back_rounded)),
+                  icon: const Icon(Icons.arrow_back_rounded, color: Colors.white)),
               Expanded(
-                  child: Text(widget.name,
-                      style: const TextStyle(fontSize: _Fs.title, fontWeight: FontWeight.w700))),
-              if (_mineRoom)
-                IconButton(tooltip: 'حذف الغرفة', onPressed: _deleteRoom, icon: const Icon(Icons.delete_outline_rounded)),
-            ]),
-            const Text('غرفة عامة، غير مشفرة. اضغط مطولاً على الرسالة للإبلاغ أو الحظر.',
-                style: TextStyle(fontSize: _Fs.small, color: Color(0x99FFFFFF))),
-            Expanded(
-              child: msgs == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : ListView.builder(
-                      reverse: true,
-                      padding: const EdgeInsets.all(_Sp.md),
-                      itemCount: msgs.length,
-                      itemBuilder: (_, i) {
-                        final m = msgs[i];
-                        final mine = m['sender'] == _me;
-                        return Align(
-                          alignment: mine ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
-                          child: GestureDetector(
-                            onLongPress: () => _actions(m),
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(vertical: 3),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.78),
-                              decoration: BoxDecoration(
-                                color: mine ? _blue : const Color(0x33FFFFFF),
-                                borderRadius: BorderRadius.circular(18),
-                              ),
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                if (!mine)
-                                  Text('@${m['sender_name']}',
-                                      textDirection: TextDirection.ltr,
-                                      style: const TextStyle(fontSize: _Fs.small, color: Color(0xFF9CD0FF))),
-                                Text('${m['body']}', style: const TextStyle(color: Colors.white)),
-                              ]),
-                            ),
-                          ),
-                        );
-                      },
+                child: InkWell(
+                  onTap: _openInfo,
+                  child: Row(children: [
+                    _roomBadge(info?['icon'], info?['color'], size: 42),
+                    const SizedBox(width: _Sp.sm),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${info?['name'] ?? widget.name}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: _Fs.title, fontWeight: FontWeight.w700, color: Colors.white)),
+                        Text(info == null ? 'غرفة عامة' : '${info['members']} عضو • اضغط للتفاصيل',
+                            style: const TextStyle(fontSize: _Fs.small, color: Color(0xCCFFFFFF))),
+                      ]),
                     ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(_Sp.sm),
-              child: Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _c,
-                    maxLength: 500,
-                    minLines: 1,
-                    maxLines: 4,
-                    decoration: const InputDecoration(hintText: 'اكتب رسالة', counterText: ''),
-                  ),
+                  ]),
                 ),
-                IconButton.filled(tooltip: 'إرسال', onPressed: _send, icon: const Icon(Icons.send_rounded)),
+              ),
+              IconButton(tooltip: 'معلومات الغرفة', onPressed: _openInfo, icon: const Icon(Icons.more_vert_rounded, color: Colors.white)),
+            ]),
+          ),
+          Expanded(
+            child: msgs == null
+                ? const Center(child: CircularProgressIndicator())
+                : msgs.isEmpty
+                    ? const Center(child: Text('كن أول من يكتب 👋', style: TextStyle(color: Colors.white70)))
+                    : ListView.builder(
+                        reverse: true,
+                        padding: const EdgeInsets.all(_Sp.md),
+                        itemCount: msgs.length,
+                        itemBuilder: (_, i) => _bubble(msgs[i]),
+                      ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(_Sp.sm),
+            child: !_canWrite
+                ? const Padding(
+                    padding: EdgeInsets.all(_Sp.md),
+                    child: Text('الكتابة للمشرفين فقط', style: TextStyle(color: Colors.white70)))
+                : Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _c,
+                        maxLength: 500,
+                        minLines: 1,
+                        maxLines: 4,
+                        style: const TextStyle(color: Colors.white),
+                        decoration: InputDecoration(
+                          hintText: 'اكتب رسالة',
+                          counterText: '',
+                          filled: true,
+                          fillColor: const Color(0xFF222A4D),
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton.filled(tooltip: 'إرسال', onPressed: _send, icon: const Icon(Icons.send_rounded)),
+                  ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// معلومات الغرفة: للعضو (وصف، قوانين، أعضاء، مغادرة) وللمدير (تعديل، مشرفين، طرد، حذف)
+class _RoomInfoScreen extends StatefulWidget {
+  const _RoomInfoScreen({required this.id, required this.info});
+  final int id;
+  final Map<String, dynamic> info;
+
+  @override
+  State<_RoomInfoScreen> createState() => _RoomInfoState();
+}
+
+class _RoomInfoState extends State<_RoomInfoScreen> {
+  late Map<String, dynamic> _info = widget.info;
+  List<Map<String, dynamic>> _members = const [];
+
+  String get _me => _db.auth.currentUser?.id ?? '';
+  String get _role => '${_info['my_role']}';
+  bool get _owner => _role == 'owner';
+  bool get _staff => _owner || _role == 'admin';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final i = await _db.rpc('room_info', params: {'p_room': widget.id}) as List;
+      final m = await _db.rpc('room_members_list', params: {'p_room': widget.id}) as List;
+      if (!mounted) return;
+      setState(() {
+        if (i.isNotEmpty) _info = Map<String, dynamic>.from(i.first as Map);
+        _members = List<Map<String, dynamic>>.from(m);
+      });
+    } catch (e) {
+      if (mounted) _toast(context, _roomError(e));
+    }
+  }
+
+  Future<bool> _rpc(String fn, Map<String, dynamic> params) async {
+    try {
+      await _db.rpc(fn, params: params);
+      return true;
+    } catch (e) {
+      if (mounted) _toast(context, _roomError(e));
+      return false;
+    }
+  }
+
+  Future<void> _edit() async {
+    final name = TextEditingController(text: '${_info['name']}');
+    final about = TextEditingController(text: '${_info['description']}');
+    final rules = TextEditingController(text: '${_info['rules']}');
+    var category = '${_info['category']}';
+    var icon = '${_info['icon']}';
+    var color = (_info['color'] as num).toInt();
+    var adminsOnly = _info['admins_only'] == true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('إعدادات الغرفة'),
+          content: SizedBox(
+            width: 320,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(controller: name, maxLength: 40, decoration: const InputDecoration(labelText: 'الاسم')),
+                TextField(controller: about, maxLength: 200, maxLines: 2, decoration: const InputDecoration(labelText: 'الوصف')),
+                TextField(controller: rules, maxLength: 500, maxLines: 4, minLines: 2, decoration: const InputDecoration(labelText: 'القوانين')),
+                Wrap(spacing: 4, children: [
+                  for (final i in _roomIcons)
+                    ChoiceChip(label: Text(i), showCheckmark: false, selected: i == icon, onSelected: (_) => set(() => icon = i)),
+                ]),
+                const SizedBox(height: _Sp.sm),
+                Wrap(spacing: 8, children: [
+                  for (var i = 0; i < _roomColors.length; i++)
+                    GestureDetector(
+                      onTap: () => set(() => color = i),
+                      child: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: _roomColors[i].last,
+                        child: color == i ? const Icon(Icons.check_rounded, color: Colors.white, size: 18) : null,
+                      ),
+                    ),
+                ]),
+                const SizedBox(height: _Sp.sm),
+                Wrap(spacing: 4, children: [
+                  for (final c in _roomCategories)
+                    ChoiceChip(label: Text(c), selected: c == category, onSelected: (_) => set(() => category = c)),
+                ]),
+                SwitchListTile(
+                    title: const Text('الكتابة للمشرفين فقط'),
+                    value: adminsOnly,
+                    onChanged: (v) => set(() => adminsOnly = v)),
               ]),
             ),
-          ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ')),
+          ],
         ),
       ),
+    );
+    if (ok != true) return;
+    if (await _rpc('room_update', {
+      'p_room': widget.id,
+      'p_name': name.text,
+      'p_description': about.text,
+      'p_rules': rules.text,
+      'p_category': category,
+      'p_color': color,
+      'p_icon': icon,
+      'p_admins_only': adminsOnly,
+    })) {
+      await _load();
+    }
+  }
+
+  Widget? _memberMenu(Map<String, dynamic> m) {
+    final role = '${m['role']}';
+    if (m['user_id'] == _me || role == 'owner' || !_staff || (!_owner && role == 'admin')) return null;
+    return PopupMenuButton<String>(
+      onSelected: (v) async {
+        final ok = v == 'ban'
+            ? await _confirm(context, 'طرد @${m['username']}؟', 'ما يگدر يرجع للغرفة.', 'طرد') &&
+                await _rpc('room_ban', {'p_room': widget.id, 'p_user': m['user_id']})
+            : await _rpc('room_set_role', {'p_room': widget.id, 'p_user': m['user_id'], 'p_role': v});
+        if (ok) await _load();
+      },
+      itemBuilder: (_) => [
+        if (_owner && role == 'member') const PopupMenuItem(value: 'admin', child: Text('خلّه مشرف')),
+        if (_owner && role == 'admin') const PopupMenuItem(value: 'member', child: Text('شيل الإشراف')),
+        const PopupMenuItem(value: 'ban', child: Text('طرد من الغرفة')),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rules = '${_info['rules']}';
+    final about = '${_info['description']}';
+    return _R2Page(
+      title: 'معلومات الغرفة',
+      child: ListView(padding: const EdgeInsets.all(_Sp.lg), children: [
+        Center(child: _roomBadge(_info['icon'], _info['color'], size: 92)),
+        const SizedBox(height: _Sp.sm),
+        Center(child: Text('${_info['name']}', style: const TextStyle(fontSize: _Fs.display, fontWeight: FontWeight.w800))),
+        if (_info['handle'] != null) Center(child: Text('@${_info['handle']}', textDirection: TextDirection.ltr)),
+        if (about.isNotEmpty) Padding(padding: const EdgeInsets.all(_Sp.sm), child: Text(about, textAlign: TextAlign.center)),
+        if (_owner)
+          FilledButton.icon(onPressed: _edit, icon: const Icon(Icons.settings_rounded), label: const Text('إعدادات الغرفة')),
+        ListTile(
+          leading: const Icon(Icons.gavel_rounded),
+          title: const Text('القوانين'),
+          subtitle: Text(rules.isEmpty ? 'ماكو قوانين خاصة، تنطبق القواعد العامة.' : rules),
+        ),
+        Text('الأعضاء (${_info['members']})', style: const TextStyle(fontWeight: FontWeight.w700)),
+        for (final m in _members)
+          ListTile(
+            leading: const CircleAvatar(child: Icon(Icons.person_rounded)),
+            title: Text('${m['display_name'] ?? m['username']}'),
+            subtitle: Text('@${m['username']}${m['role'] == 'owner' ? ' • 👑 المالك' : m['role'] == 'admin' ? ' • 🛡️ مشرف' : ''}'),
+            trailing: _memberMenu(m),
+          ),
+        const SizedBox(height: _Sp.md),
+        if (!_owner)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text('مغادرة الغرفة'),
+            onPressed: () async {
+              final nav = Navigator.of(context);
+              if (await _confirm(context, 'مغادرة الغرفة؟', 'تگدر ترجع بأي وقت.', 'مغادرة') &&
+                  await _rpc('room_leave', {'p_room': widget.id})) {
+                nav.pop(true);
+              }
+            },
+          ),
+        if (_owner)
+          TextButton.icon(
+            icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFFFF6B60)),
+            label: const Text('حذف الغرفة', style: TextStyle(color: Color(0xFFFF6B60))),
+            onPressed: () async {
+              final nav = Navigator.of(context);
+              if (await _confirm(context, 'حذف الغرفة؟', 'تختفي عن الكل.', 'حذف') &&
+                  await _rpc('room_delete', {'p_room': widget.id})) {
+                nav.pop(true);
+              }
+            },
+          ),
+      ]),
     );
   }
 }
